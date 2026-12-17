@@ -142,7 +142,6 @@ static void report_text_width(const char *s, size_t width, FILE *out)
         c = (unsigned char)s[pos];
         len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
         columns = len <= 2 ? 1 : 2;
-        if (used + columns > width) break;
         used += columns;
         pos += len;
     }
@@ -514,7 +513,6 @@ static void print_text_column(const char *text, size_t width)
         c = (unsigned char)text[bytes];
         len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
         columns = len <= 2 ? 1 : 2;
-        if (used + columns > width) break;
         used += columns;
         bytes += len;
     }
