@@ -606,11 +606,12 @@ void print_page(const Node *first, int show_deleted)
 
 Input display(void)
 {
-    int choice = ask_choice("1 有效记录  2 含已删除  0 返回：", 0, 2);
-    if (choice < 0) return (Input){1, 0, 0};
-    if (choice == 0) return (Input){0, 0, 0};
-    print_page(head, choice == 2);
-    return (Input){0, 0, 0};
+    for (;;) {
+        int choice = ask_choice("1 有效记录  2 含已删除  0 返回：", 0, 2);
+        if (choice < 0) return (Input){1, 0, 0};
+        if (choice == 0) return (Input){0, 0, 0};
+        print_page(head, choice == 2);
+    }
 }
 
 /* ==================== task1200.c ==================== */
@@ -804,64 +805,65 @@ static int matches(const Node *p, int field, const char *query, double low, doub
 static Input query_records(void)
 {
     int fields[] = { 7, 6, 0, 1, 2, 3 };
-    int chosen, field = 0;
-    long wanted_id = 0;
-    char query[32] = "";
-    double low = 0.0, high = 100000000.0;
-    Node *p;
-    int total = 0, printed = 0;
-    printf("1 编号  2 实发区间  3 应发区间  4 姓名  5 部门  6 职务  7 备注  0 返回\n");
-    chosen = ask_choice("查询方式（默认有效记录）：", 0, 7);
-    if (chosen < 0) return (Input){1, 0, 0};
-    if (chosen == 0) return (Input){0, 0, 0};
-    if (head == NULL) {
-        printf("无记录。\n");
-        return (Input){0, 0, 0};
-    }
-    if (chosen == 1) {
-        if (!ask_int("六位职工编号（0 返回）：", 0, EMP_ID_MAX, &wanted_id)) return (Input){1, 0, 0};
-        if (wanted_id == 0) return (Input){0, 0, 0};
-    } else {
-        field = fields[chosen - 2];
-    }
-    if (chosen >= 4) {
-        if (!ask_text("查询关键字（不区分英文大小写；留空匹配全部）：",
-                      query, sizeof query - 1, 0)) return (Input){1, 0, 0};
-    } else if (chosen >= 2) {
-        char bounds[2][128];
-        int use_low, use_high;
-        if (!ask_text("最低金额（回车不限）：", bounds[0], sizeof bounds[0], 0)
-            || !ask_text("最高金额（回车不限）：", bounds[1], sizeof bounds[1], 0)) return (Input){1, 0, 0};
-        use_low = bounds[0][0] != '\0';
-        use_high = bounds[1][0] != '\0';
-        if (use_low && !parse_amount(bounds[0], &low)) {
-            printf("最低金额无效。\n"); return (Input){0, 0, 0};
+    for (;;) {
+        int chosen, field = 0;
+        long wanted_id = 0;
+        char query[32] = "";
+        double low = 0.0, high = 100000000.0;
+        Node *p;
+        int total = 0, printed = 0;
+        printf("1 编号  2 实发区间  3 应发区间  4 姓名  5 部门  6 职务  7 备注  0 返回\n");
+        chosen = ask_choice("查询方式（默认有效记录）：", 0, 7);
+        if (chosen < 0) return (Input){1, 0, 0};
+        if (chosen == 0) return (Input){0, 0, 0};
+        if (head == NULL) {
+            printf("无记录。\n");
+            continue;
         }
-        if (use_high && !parse_amount(bounds[1], &high)) {
-            printf("最高金额无效。\n"); return (Input){0, 0, 0};
+        if (chosen == 1) {
+            if (!ask_int("六位职工编号（0 返回）：", 0, EMP_ID_MAX, &wanted_id)) return (Input){1, 0, 0};
+            if (wanted_id == 0) continue;
+        } else {
+            field = fields[chosen - 2];
         }
-        if (use_low && use_high && low > high) {
-            printf("最低金额不能高于最高金额。\n"); return (Input){0, 0, 0};
+        if (chosen >= 4) {
+            if (!ask_text("查询关键字（不区分英文大小写；留空匹配全部）：",
+                          query, sizeof query - 1, 0)) return (Input){1, 0, 0};
+        } else if (chosen >= 2) {
+            char bounds[2][128];
+            int use_low, use_high;
+            if (!ask_text("最低金额（回车不限）：", bounds[0], sizeof bounds[0], 0)
+                || !ask_text("最高金额（回车不限）：", bounds[1], sizeof bounds[1], 0)) return (Input){1, 0, 0};
+            use_low = bounds[0][0] != '\0';
+            use_high = bounds[1][0] != '\0';
+            if (use_low && !parse_amount(bounds[0], &low)) {
+                printf("最低金额无效。\n"); continue;
+            }
+            if (use_high && !parse_amount(bounds[1], &high)) {
+                printf("最高金额无效。\n"); continue;
+            }
+            if (use_low && use_high && low > high) {
+                printf("最低金额不能高于最高金额。\n"); continue;
+            }
+        }
+        for (p = head; p != NULL; p = p->next) {
+            if (chosen == 1 ? (p->emp_id == wanted_id && !p->deleted)
+                : matches(p, field, query, low, high)) ++total;
+        }
+        if (total == 0) {
+            printf("无符合条件的记录。\n");
+            continue;
+        }
+        printf("共找到 %d 条。\n", total);
+        for (p = head; p != NULL && printed < total; p = p->next) {
+            if (!(chosen == 1 ? (p->emp_id == wanted_id && !p->deleted)
+                : matches(p, field, query, low, high))) continue;
+            if (printed > 0 && printed % 10 == 0 && !ask_yes_no("继续显示下一批")) break;
+            if (printed % 10 == 0) printf("序号  编号    姓名      部门      职务                 应发         公积金          养老          医疗          失业          实发  状态\n");
+            print_record(p, printed + 1);
+            ++printed;
         }
     }
-    for (p = head; p != NULL; p = p->next) {
-        if (chosen == 1 ? (p->emp_id == wanted_id && !p->deleted)
-            : matches(p, field, query, low, high)) ++total;
-    }
-    if (total == 0) {
-        printf("无符合条件的记录。\n");
-        return (Input){0, 0, 0};
-    }
-    printf("共找到 %d 条。\n", total);
-    for (p = head; p != NULL && printed < total; p = p->next) {
-        if (!(chosen == 1 ? (p->emp_id == wanted_id && !p->deleted)
-            : matches(p, field, query, low, high))) continue;
-        if (printed > 0 && printed % 10 == 0 && !ask_yes_no("继续显示下一批")) break;
-        if (printed % 10 == 0) printf("序号  编号    姓名      部门      职务                 应发         公积金          养老          医疗          失业          实发  状态\n");
-        print_record(p, printed + 1);
-        ++printed;
-    }
-    return (Input){0, 0, 0};
 }
 
 Input find(void)
@@ -1101,22 +1103,23 @@ Input month_compare(void)
 
 Input report_print(void)
 {
-    int choice;
     char file[64];
     if (cur_month <= 0) { printf("请先打开月份。\n"); return (Input){0, 0, 0}; }
-    printf("1 汇总报表（当前屏显示）  2 工资条写文件  0 返回\n");
-    choice = ask_choice("请选择：", 0, 2);
-    if (choice < 0) return (Input){1, 0, 0};
-    if (choice == 0) return (Input){0, 0, 0};
-    if (choice == 1) {
-        print_report();
-        return (Input){0, 0, 0};
+    for (;;) {
+        int choice;
+        printf("1 汇总报表（当前屏显示）  2 工资条写文件  0 返回\n");
+        choice = ask_choice("请选择：", 0, 2);
+        if (choice < 0) return (Input){1, 0, 0};
+        if (choice == 0) return (Input){0, 0, 0};
+        if (choice == 1) {
+            print_report();
+            continue;
+        }
+        if (!ask_text("打印文件名（空串取消，文件将被覆盖）：", file, sizeof file, 0)) return (Input){1, 0, 0};
+        if (file[0] == '\0') continue;
+        if (print_reports(file, 0) == 0) printf("已写入 %s。\n", file);
+        else printf("写入失败，请检查文件名与目录权限。\n");
     }
-    if (!ask_text("打印文件名（空串取消，文件将被覆盖）：", file, sizeof file, 0)) return (Input){1, 0, 0};
-    if (file[0] == '\0') return (Input){0, 0, 0};
-    if (print_reports(file, 0) == 0) printf("已写入 %s。\n", file);
-    else printf("写入失败，请检查文件名与目录权限。\n");
-    return (Input){0, 0, 0};
 }
 
 /* ==================== task1800.c ==================== */
@@ -1287,26 +1290,34 @@ static int open_history(void)
 
 Input month_manage(void)
 {
-    int choice;
-    printf("\n--- 月度档案 ---");
-    if (cur_month > 0) printf("（当前 %04d%02d）", cur_month / 100, cur_month % 100);
-    printf("\n 1. 新建月份\n 2. 打开历史月份\n 3. 修改记录\n"
-           " 4. 保存本月   5. 跨月对比   6. 汇总报表 / 工资条\n"
-           " 0. 返回\n");
-    choice = ask_choice("请选择：", 0, 6);
-    if (choice < 0) return (Input){1, 0, 0};
-    if (choice == 0) return (Input){0, 0, 0};
-    if (choice == 1) {
-        int st = create_period();
-        return (Input){0, 0, st};
+    for (;;) {
+        int choice;
+        Input result;
+        printf("\n--- 月度档案 ---");
+        if (cur_month > 0) printf("（当前 %04d%02d）", cur_month / 100, cur_month % 100);
+        printf("\n 1. 新建月份\n 2. 打开历史月份\n 3. 修改记录\n"
+               " 4. 保存本月   5. 跨月对比   6. 汇总报表 / 工资条\n"
+               " 0. 返回\n");
+        choice = ask_choice("请选择：", 0, 6);
+        if (choice < 0) return (Input){1, 0, 0};
+        if (choice == 0) return (Input){0, 0, 0};
+        if (choice == 1) {
+            int st = create_period();
+            if (st) return (Input){0, 0, st};
+            continue;
+        }
+        if (choice == 2) {
+            int st = open_history();
+            if (st) return (Input){0, 0, st};
+            continue;
+        }
+        if (cur_month <= 0) { printf("请先新建或打开月份。\n"); continue; }
+        if (choice == 3) result = modify();
+        else if (choice == 4) { save_current(); result = (Input){0, 0, 0}; }
+        else if (choice == 5) result = month_compare();
+        else result = report_print();
+        if (result.end_of_input || result.signed_out) return result;
     }
-    if (choice == 2) return (Input){0, 0, open_history()};
-    if (cur_month <= 0) { printf("请先新建或打开月份。\n"); return (Input){0, 0, 0}; }
-    if (choice == 3) return modify();
-    if (choice == 4) save_current();
-    else if (choice == 5) month_compare();
-    else report_print();
-    return (Input){0, 0, 0};
 }
 
 /* ==================== task1900.c ==================== */
@@ -1695,65 +1706,67 @@ int read_node(FILE *in, Node **out)
 
 Input statistics(void)
 {
-    int choice, active = 0;
-    int buckets[5] = {0, 0, 0, 0, 0};
-    long total = get_count();
-    Node *p;
-    if (total == 0) { printf("\n无记录，无法统计。\n"); return (Input){0, 0, 0}; }
-    printf("1 部门统计  2 应发分段  3 扣除合计  0 返回\n");
-    choice = ask_choice("请选择统计类型：", 0, 3);
-    if (choice < 0) return (Input){1, 0, 0};
-    if (choice == 0) return (Input){0, 0, 0};
-    for (p = head; p != NULL; p = p->next) if (!p->deleted) ++active;
-    if (active == 0) { printf("没有有效的工资记录。\n"); return (Input){0, 0, 0}; }
-    if (choice == 1) {
-        printf("部门    人数      平均应发      平均实发\n");
-        for (p = head; p != NULL; p = p->next) {
-            Node *q;
-            int n = 0, seen = 0;
-            double sum_gross = 0.0, sum_net = 0.0;
-            if (p->deleted) continue;
-            for (q = head; q != p; q = q->next) if (!q->deleted && strcmp(q->dept, p->dept) == 0) seen = 1;
-            if (seen) continue;
-            for (q = p; q != NULL; q = q->next) {
-                if (q->deleted || strcmp(q->dept, p->dept) != 0) continue;
-                ++n;
-                sum_gross += q->gross;
-                sum_net += q->net;
+    if (get_count() == 0) { printf("\n无记录，无法统计。\n"); return (Input){0, 0, 0}; }
+    for (;;) {
+        int choice, active = 0;
+        int buckets[5] = {0, 0, 0, 0, 0};
+        long total = get_count();
+        Node *p;
+        if (total == 0) { printf("\n无记录，无法统计。\n"); return (Input){0, 0, 0}; }
+        printf("1 部门统计  2 应发分段  3 扣除合计  0 返回\n");
+        choice = ask_choice("请选择统计类型：", 0, 3);
+        if (choice < 0) return (Input){1, 0, 0};
+        if (choice == 0) return (Input){0, 0, 0};
+        for (p = head; p != NULL; p = p->next) if (!p->deleted) ++active;
+        if (active == 0) { printf("没有有效的工资记录。\n"); continue; }
+        if (choice == 1) {
+            printf("部门    人数      平均应发      平均实发\n");
+            for (p = head; p != NULL; p = p->next) {
+                Node *q;
+                int n = 0, seen = 0;
+                double sum_gross = 0.0, sum_net = 0.0;
+                if (p->deleted) continue;
+                for (q = head; q != p; q = q->next) if (!q->deleted && strcmp(q->dept, p->dept) == 0) seen = 1;
+                if (seen) continue;
+                for (q = p; q != NULL; q = q->next) {
+                    if (q->deleted || strcmp(q->dept, p->dept) != 0) continue;
+                    ++n;
+                    sum_gross += q->gross;
+                    sum_net += q->net;
+                }
+                report_text_width(p->dept, 14, stdout);
+                printf("%3d %.2f %.2f\n", n, sum_gross / n, sum_net / n);
             }
-            report_text_width(p->dept, 14, stdout);
-            printf("%3d %.2f %.2f\n", n, sum_gross / n, sum_net / n);
-        }
-    } else if (choice == 2) {
-        for (p = head; p != NULL; p = p->next) {
-            if (p->deleted) continue;
-            if (p->gross >= 10000.0) ++buckets[0];
-            else if (p->gross >= 8000.0) ++buckets[1];
-            else if (p->gross >= 6000.0) ++buckets[2];
-            else if (p->gross >= 4000.0) ++buckets[3];
-            else ++buckets[4];
-        }
-        printf("区间                     人数    占比\n");
-        {
-            static const char *label[5] = { ">=10000", "[8000,10000)", "[6000,8000)", "[4000,6000)", "[0,4000)" };
-            int i;
-            for (i = 0; i < 5; ++i) printf("%-24s %3d %11.2f%%\n", label[i], buckets[i], 100.0 * buckets[i] / active);
-        }
-    } else {
-        printf("项目             合计（有效记录）\n");
-        {
-            double sum[7] = {0, 0, 0, 0, 0, 0, 0};
-            static const char *label[7] = { "应发", "个税", "公积金", "养老", "医疗", "失业", "总扣除" };
-            int i;
+        } else if (choice == 2) {
             for (p = head; p != NULL; p = p->next) {
                 if (p->deleted) continue;
-                sum[0] += p->gross; sum[1] += p->tax; sum[2] += p->house_fund; sum[3] += p->pension;
-                sum[4] += p->medical; sum[5] += p->unemp; sum[6] += p->total_deduct;
+                if (p->gross >= 10000.0) ++buckets[0];
+                else if (p->gross >= 8000.0) ++buckets[1];
+                else if (p->gross >= 6000.0) ++buckets[2];
+                else if (p->gross >= 4000.0) ++buckets[3];
+                else ++buckets[4];
             }
-            for (i = 0; i < 7; ++i) printf("%s             %18.2f\n", label[i], sum[i]);
+            printf("区间                     人数    占比\n");
+            {
+                static const char *label[5] = { ">=10000", "[8000,10000)", "[6000,8000)", "[4000,6000)", "[0,4000)" };
+                int i;
+                for (i = 0; i < 5; ++i) printf("%-24s %3d %11.2f%%\n", label[i], buckets[i], 100.0 * buckets[i] / active);
+            }
+        } else {
+            printf("项目             合计（有效记录）\n");
+            {
+                double sum[7] = {0, 0, 0, 0, 0, 0, 0};
+                static const char *label[7] = { "应发", "个税", "公积金", "养老", "医疗", "失业", "总扣除" };
+                int i;
+                for (p = head; p != NULL; p = p->next) {
+                    if (p->deleted) continue;
+                    sum[0] += p->gross; sum[1] += p->tax; sum[2] += p->house_fund; sum[3] += p->pension;
+                    sum[4] += p->medical; sum[5] += p->unemp; sum[6] += p->total_deduct;
+                }
+                for (i = 0; i < 7; ++i) printf("%s             %18.2f\n", label[i], sum[i]);
+            }
         }
     }
-    return (Input){0, 0, 0};
 }
 
 /* ==================== task2200.c ==================== */
