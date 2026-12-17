@@ -421,6 +421,12 @@ int save_month(const char* file, Node* head)
         return 1;
     }
     ok = rename(temp, file) == 0;
+#ifdef _WIN32
+    if (!ok) {
+        remove(file);
+        ok = rename(temp, file) == 0;
+    }
+#endif
     if (!ok) remove(temp);
     return ok ? 0 : 1;
 fail:
@@ -1720,6 +1726,12 @@ int print_reports(const char *filename, int summary)
     }
     if (fclose(out) != 0) { remove(temporary); return 1; }
     ok = rename(temporary, filename) == 0;
+#ifdef _WIN32
+    if (!ok) {
+        remove(filename);
+        ok = rename(temporary, filename) == 0;
+    }
+#endif
     if (!ok) remove(temporary);
     return ok ? 0 : 1;
 }
