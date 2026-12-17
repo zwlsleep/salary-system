@@ -336,11 +336,18 @@ void recalc_if_active(void)
 #include <string.h>
 #include <stdlib.h>
 
+static void trim_line_end(char *s)
+{
+    size_t n = strlen(s);
+    if (n > 0 && s[n - 1] == '\n') s[--n] = '\0';
+    if (n > 0 && s[n - 1] == '\r') s[--n] = '\0';
+}
+
 /* 返回 0 成功、-1 输入/内存错误、-2 打开或读取错误、-3 文件内容无效。 */
 int load_month(const char* file, Node** out_head, Node** out_tail)
 {
-    static const char magic[] = "SALARY1";
-    char header[7];
+    char line[128];
+    char *end;
     long total;
     long i;
     FILE *input;
@@ -349,8 +356,22 @@ int load_month(const char* file, Node** out_head, Node** out_tail)
     if (file == NULL || out_head == NULL || out_tail == NULL) return -1;
     input = fopen(file, "rb");
     if (input == NULL) return -2;
-    if (fread(header, 1, 7, input) != 7 || memcmp(header, magic, 7) != 0
-        || fread(&total, sizeof total, 1, input) != 1 || total < 0 || total > LONG_MAX / 64L) {
+    if (fgets(line, sizeof line, input) == NULL) {
+        fclose(input);
+        return -3;
+    }
+    trim_line_end(line);
+    if (strcmp(line, "SALARY_TEXT_1") != 0 || fgets(line, sizeof line, input) == NULL) {
+        fclose(input);
+        return -3;
+    }
+    trim_line_end(line);
+    if (strncmp(line, "total=", 6) != 0) {
+        fclose(input);
+        return -3;
+    }
+    total = strtol(line + 6, &end, 10);
+    if (*end != '\0' || end == line + 6 || total < 0 || total > LONG_MAX / 64L) {
         fclose(input);
         return -3;
     }
@@ -383,14 +404,16 @@ int load_month(const char* file, Node** out_head, Node** out_tail)
 #include <stdio.h>
 #include <string.h>
 
-/* 仅写副本，成功提交后才替换目标文件。返回 0 成功，非 0 失败。 */
+/* 以 UTF-8 文本格式保存，文件可直接用记事本/编辑器查看。
+   返回 0 成功，非 0 失败。 */
 int save_month(const char* file, Node* head)
 {
-    static const char magic[] = "SALARY1";
+    static const char magic[] = "SALARY_TEXT_1";
     char temp[FILENAME_MAX];
     FILE *output;
     Node *p;
     long total = 0;
+    int index = 0;
     int ok;
     if (file == NULL || file[0] == '\0') {
         printf("\n[档案] 先新建或打开一个月份，再保存。\n");
@@ -403,17 +426,33 @@ int save_month(const char* file, Node* head)
         printf("\n[档案] 无法写入临时文件，请检查所在目录权限或空间。\n");
         return 1;
     }
-    if (fwrite(magic, 1, 7, output) != 7 || fwrite(&total, sizeof total, 1, output) != 1) {
-        fclose(output);
-        remove(temp);
-        return 1;
-    }
+    if (fprintf(output, "%s\ntotal=%ld\n", magic, total) < 0) goto fail;
     for (p = head; p != NULL; p = p->next) {
-        Node copy = *p;
-        copy.prev = NULL;
-        copy.next = NULL;
-        if (fwrite(&copy, sizeof copy, 1, output) != 1
-            || fputc('\n', output) == EOF) goto fail;
+        ++index;
+        if (fprintf(output,
+                    "--- 记录 %d ---\n"
+                    "编号=%06ld\n"
+                    "姓名=%s\n"
+                    "部门=%s\n"
+                    "职务=%s\n"
+                    "基本工资=%.2f\n"
+                    "岗位津贴=%.2f\n"
+                    "其他补贴=%.2f\n"
+                    "奖金=%.2f\n"
+                    "应发=%.2f\n"
+                    "个税=%.2f\n"
+                    "公积金=%.2f\n"
+                    "养老=%.2f\n"
+                    "医疗=%.2f\n"
+                    "失业=%.2f\n"
+                    "扣除合计=%.2f\n"
+                    "实发=%.2f\n"
+                    "已删除=%d\n"
+                    "备注=%s\n",
+                    index, p->emp_id, p->name, p->dept, p->title,
+                    p->base_pay, p->post_allow, p->other_allow, p->bonus,
+                    p->gross, p->tax, p->house_fund, p->pension, p->medical, p->unemp,
+                    p->total_deduct, p->net, p->deleted ? 1 : 0, p->remark) < 0) goto fail;
     }
     if (fflush(output) != 0 || fclose(output) != 0) {
         remove(temp);
@@ -1567,27 +1606,85 @@ int YesOrNo(void)
     return ask_yes_no("确认");
 }
 
+static void trim_eol(char *s)
+{
+    size_t n = strlen(s);
+    if (n > 0 && s[n - 1] == '\n') s[--n] = '\0';
+    if (n > 0 && s[n - 1] == '\r') s[--n] = '\0';
+}
+
+static int read_text_field(FILE *in, const char *key, char *out, size_t size)
+{
+    char line[512];
+    size_t klen = strlen(key);
+    if (fgets(line, sizeof line, in) == NULL) return -1;
+    trim_eol(line);
+    if (strncmp(line, key, klen) != 0) return -1;
+    if (strlen(line + klen) >= size) return -1;
+    memcpy(out, line + klen, strlen(line + klen) + 1);
+    return 0;
+}
+
+static int read_long_field(FILE *in, const char *key, long *out)
+{
+    char buf[128];
+    char *end;
+    long value;
+    if (read_text_field(in, key, buf, sizeof buf) != 0) return -1;
+    if (buf[0] == '\0') return -1;
+    value = strtol(buf, &end, 10);
+    if (*end != '\0' || end == buf) return -1;
+    *out = value;
+    return 0;
+}
+
+static int read_double_field(FILE *in, const char *key, double *out)
+{
+    char buf[128];
+    char *end;
+    double value;
+    if (read_text_field(in, key, buf, sizeof buf) != 0) return -1;
+    if (buf[0] == '\0') return -1;
+    value = strtod(buf, &end);
+    if (*end != '\0' || end == buf || !isfinite(value)) return -1;
+    *out = value;
+    return 0;
+}
+
 int read_node(FILE *in, Node **out)
 {
-    Node copy;
-    int c;
-    int deleted;
-    char term;
+    Node node;
+    long id, deleted;
+    char header[128];
     *out = NULL;
-    if (fread(&copy, sizeof copy, 1, in) != 1 || copy.prev != NULL || copy.next != NULL
-        || (copy.deleted != 0 && copy.deleted != 1)
-        || fread(&term, 1, 1, in) != 1 || term != '\n') return -1;
-    copy.prev = NULL;
-    copy.next = NULL;
-    deleted = copy.deleted;
-    copy.deleted = 0;
-    if (!valid_active(&copy)) return -1;
-    c = fgetc(in);
-    if (c != EOF) ungetc(c, in);
+    memset(&node, 0, sizeof node);
+    if (fgets(header, sizeof header, in) == NULL) return -1;
+    trim_eol(header);
+    if (strncmp(header, "---", 3) != 0) return -1;
+    if (read_long_field(in, "编号=", &id) != 0) return -1;
+    node.emp_id = id;
+    if (read_text_field(in, "姓名=", node.name, sizeof node.name) != 0) return -1;
+    if (read_text_field(in, "部门=", node.dept, sizeof node.dept) != 0) return -1;
+    if (read_text_field(in, "职务=", node.title, sizeof node.title) != 0) return -1;
+    if (read_double_field(in, "基本工资=", &node.base_pay) != 0) return -1;
+    if (read_double_field(in, "岗位津贴=", &node.post_allow) != 0) return -1;
+    if (read_double_field(in, "其他补贴=", &node.other_allow) != 0) return -1;
+    if (read_double_field(in, "奖金=", &node.bonus) != 0) return -1;
+    if (read_double_field(in, "应发=", &node.gross) != 0) return -1;
+    if (read_double_field(in, "个税=", &node.tax) != 0) return -1;
+    if (read_double_field(in, "公积金=", &node.house_fund) != 0) return -1;
+    if (read_double_field(in, "养老=", &node.pension) != 0) return -1;
+    if (read_double_field(in, "医疗=", &node.medical) != 0) return -1;
+    if (read_double_field(in, "失业=", &node.unemp) != 0) return -1;
+    if (read_double_field(in, "扣除合计=", &node.total_deduct) != 0) return -1;
+    if (read_double_field(in, "实发=", &node.net) != 0) return -1;
+    if (read_long_field(in, "已删除=", &deleted) != 0 || (deleted != 0 && deleted != 1)) return -1;
+    if (read_text_field(in, "备注=", node.remark, sizeof node.remark) != 0) return -1;
+    if (!valid_active(&node)) return -1;
     *out = malloc(sizeof **out);
     if (*out == NULL) return -1;
-    **out = copy;
-    (*out)->deleted = deleted;
+    **out = node;
+    (*out)->deleted = (int)deleted;
     return 0;
 }
 
