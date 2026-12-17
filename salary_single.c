@@ -88,19 +88,9 @@ void set_list(void);
 int exist(long id);
 Node* remove_node(Node* p);
 Input warn_exit(void);
-#ifdef _WIN32
-#define menu_pause _pause
-#else
-#define menu_pause pause_key
-#endif
 void menu_pause(void);
 void clrscr(void);
 int YesOrNo(void);
-#ifdef _WIN32
-#define print_newline newline
-#else
-#define print_newline print_line_break
-#endif
 void print_newline(void);
 void print_money(double amount);
 void print_money_column(double amount, size_t width);
@@ -1545,11 +1535,6 @@ void print_money_column(double amount, size_t width)
         len = (int)width;
     }
     printf("%*s", (int)width, out);
-}
-
-void newline(void)
-{
-    printf("\n");
 }
 
 void menu_pause(void)
