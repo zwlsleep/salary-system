@@ -129,6 +129,7 @@ void print_report(void);
 int print_reports(const char *filename, int summary);
 
 #endif
+
 #ifndef OAHELP_H
 #define OAHELP_H
 
@@ -151,8 +152,8 @@ static void report_text_width(const char *s, size_t width, FILE *out)
 
 #endif
 
-/* ==================== task1000.c ==================== */
 
+/* ==================== task1000.c ==================== */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -175,8 +176,8 @@ int main(void)
     return 0;
 }
 
-/* ==================== task1001.c ==================== */
 
+/* ==================== task1001.c ==================== */
 
 #include <stdio.h>
 #include <string.h>
@@ -187,27 +188,44 @@ void print_menu(void)
     printf("\n=== 企业员工薪资管理系统 ===");
     if (cur_month > 0) printf(" %04d%02d", cur_month / 100, cur_month % 100);
     print_newline();
-    printf(" 1. 月度档案   2. 职工录入   3. 显示列表\n"
-           " 4. 查询记录   5. 修改记录   6. 删除记录\n"
-           " 7. 统计汇总   8. 工资排序   9. 帮助\n"
+    printf(" 1. 月度档案   2. 职工管理\n"
+           " 3. 统计汇总   4. 帮助\n"
            " 0. 退出\n");
     fflush(stdout);
+}
+
+static Input employee_manage(void)
+{
+    for (;;) {
+        int choice;
+        Input result;
+        printf("\n--- 职工管理 ---\n"
+               " 1. 录入职工\n 2. 显示列表\n 3. 查询记录\n"
+               " 4. 修改记录\n 5. 删除记录\n 0. 返回\n");
+        choice = ask_choice("请选择：", 0, 5);
+        if (choice < 0) return (Input){1, 0, 0};
+        if (choice == 0) return (Input){0, 0, 0};
+        switch (choice) {
+        case 1: result = add_record(); break;
+        case 2: result = display(); break;
+        case 3: result = find(); break;
+        case 4: result = modify(); break;
+        default: result = del_record(); break;
+        }
+        if (result.end_of_input || result.signed_out) return result;
+        if (choice != 2 && choice != 3) menu_pause();
+    }
 }
 
 Input handle_choice(int choice)
 {
     switch (choice) {
     case 1: return month_manage();
-    case 2: return add_record();
-    case 3: return display();
-    case 4: return find();
-    case 5: return modify();
-    case 6: return del_record();
-    case 7: return statistics();
-    case 8: return sort();
-    case 9: return help();
+    case 2: return employee_manage();
+    case 3: return statistics();
+    case 4: return help();
     case 0: return (Input){0, 0, 1};
-    default: printf("\n请输入 0～9。\n"); return (Input){0, 0, 0};
+    default: printf("\n请输入 0～4。\n"); return (Input){0, 0, 0};
     }
 }
 
@@ -225,7 +243,7 @@ Input menu(void)
         }
         if (line == NULL) return (Input){1, 0, 0};
         if (sscanf(line, " %d %c", &choice, &extra) != 1) {
-            printf("\n请输入 0～9。\n");
+            printf("\n请输入有效选项，或输入 0 退出。\n");
             continue;
         }
         free(line);
@@ -233,8 +251,8 @@ Input menu(void)
     }
 }
 
-/* ==================== task1010.c ==================== */
 
+/* ==================== task1010.c ==================== */
 #include <math.h>
 
 static double round_money(double amount)
@@ -276,8 +294,8 @@ double calc_tax(double taxable)
     return round_money(taxable * rate - deduction);
 }
 
-/* ==================== task1030.c ==================== */
 
+/* ==================== task1030.c ==================== */
 #include <stdlib.h>
 
 Node* head = NULL;
@@ -329,8 +347,8 @@ void recalc_if_active(void)
     if (head != NULL && cur_month > 0) calc_all();
 }
 
-/* ==================== task1031.c ==================== */
 
+/* ==================== task1031.c ==================== */
 #include <errno.h>
 #include <limits.h>
 #include <string.h>
@@ -399,8 +417,8 @@ int load_month(const char* file, Node** out_head, Node** out_tail)
     return 0;
 }
 
-/* ==================== task1032.c ==================== */
 
+/* ==================== task1032.c ==================== */
 #include <stdio.h>
 #include <string.h>
 
@@ -473,8 +491,8 @@ fail:
     return 1;
 }
 
-/* ==================== task1034.c ==================== */
 
+/* ==================== task1034.c ==================== */
 #include <string.h>
 #include <math.h>
 
@@ -537,8 +555,8 @@ int valid_active(const Node *p)
     return 1;
 }
 
-/* ==================== task1100.c ==================== */
 
+/* ==================== task1100.c ==================== */
 #include <stdio.h>
 #include <string.h>
 
@@ -611,11 +629,12 @@ Input display(void)
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
         print_page(head, choice == 2);
+        menu_pause();
     }
 }
 
-/* ==================== task1200.c ==================== */
 
+/* ==================== task1200.c ==================== */
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -675,8 +694,8 @@ Input add_record(void)
     return (Input){0, 0, 0};
 }
 
-/* ==================== task1300.c ==================== */
 
+/* ==================== task1300.c ==================== */
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -730,8 +749,8 @@ Input del_record(void)
     return (Input){0, 0, 0};
 }
 
-/* ==================== task1310.c ==================== */
 
+/* ==================== task1310.c ==================== */
 #include <stdlib.h>
 
 Node* remove_node(Node* p)
@@ -757,8 +776,8 @@ Node* remove_node(Node* p)
     return count == 0 ? NULL : (head != NULL ? head : tail);
 }
 
-/* ==================== task1400.c ==================== */
 
+/* ==================== task1400.c ==================== */
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -852,6 +871,7 @@ static Input query_records(void)
         }
         if (total == 0) {
             printf("无符合条件的记录。\n");
+            menu_pause();
             continue;
         }
         printf("共找到 %d 条。\n", total);
@@ -863,6 +883,7 @@ static Input query_records(void)
             print_record(p, printed + 1);
             ++printed;
         }
+        menu_pause();
     }
 }
 
@@ -871,8 +892,8 @@ Input find(void)
     return query_records();
 }
 
-/* ==================== task1500.c ==================== */
 
+/* ==================== task1500.c ==================== */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -953,8 +974,8 @@ Input modify(void)
     return (Input){0, 0, 0};
 }
 
-/* ==================== task1600.c ==================== */
 
+/* ==================== task1600.c ==================== */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1024,8 +1045,8 @@ Input sort(void)
     return (Input){0, 0, 0};
 }
 
-/* ==================== task1700.c ==================== */
 
+/* ==================== task1700.c ==================== */
 #include <stdio.h>
 
 Input help(void)
@@ -1042,11 +1063,12 @@ Input help(void)
            "   保留现有项目的 VS2010 兼容目标时，还需为该编译器提供独立的兼容入口实现。\n"
            "8. 工资条文件是 UTF-8 纯文本，使用指定文件名覆盖输出；文本退格不用于菜单输入。\n"
            "测试：可在测试程序的 main 中重定向 stdin/stdout 或为清单设置 SALARY_TESTING。\n");
+    menu_pause();
     return (Input){0, 0, 0};
 }
 
-/* ==================== task1800-compat.c ==================== */
 
+/* ==================== task1800-compat.c ==================== */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -1113,17 +1135,19 @@ Input report_print(void)
         if (choice == 0) return (Input){0, 0, 0};
         if (choice == 1) {
             print_report();
+            menu_pause();
             continue;
         }
         if (!ask_text("打印文件名（空串取消，文件将被覆盖）：", file, sizeof file, 0)) return (Input){1, 0, 0};
         if (file[0] == '\0') continue;
         if (print_reports(file, 0) == 0) printf("已写入 %s。\n", file);
         else printf("写入失败，请检查文件名与目录权限。\n");
+        menu_pause();
     }
 }
 
-/* ==================== task1800.c ==================== */
 
+/* ==================== task1800.c ==================== */
 
 #include <stdio.h>
 #include <string.h>
@@ -1295,33 +1319,35 @@ Input month_manage(void)
         Input result;
         printf("\n--- 月度档案 ---");
         if (cur_month > 0) printf("（当前 %04d%02d）", cur_month / 100, cur_month % 100);
-        printf("\n 1. 新建月份\n 2. 打开历史月份\n 3. 修改记录\n"
-               " 4. 保存本月   5. 跨月对比   6. 汇总报表 / 工资条\n"
+        printf("\n 1. 新建月份\n 2. 打开历史月份\n"
+               " 3. 保存本月   4. 跨月对比   5. 汇总报表 / 工资条\n"
                " 0. 返回\n");
-        choice = ask_choice("请选择：", 0, 6);
+        choice = ask_choice("请选择：", 0, 5);
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
         if (choice == 1) {
             int st = create_period();
             if (st) return (Input){0, 0, st};
+            menu_pause();
             continue;
         }
         if (choice == 2) {
             int st = open_history();
             if (st) return (Input){0, 0, st};
+            menu_pause();
             continue;
         }
         if (cur_month <= 0) { printf("请先新建或打开月份。\n"); continue; }
-        if (choice == 3) result = modify();
-        else if (choice == 4) { save_current(); result = (Input){0, 0, 0}; }
-        else if (choice == 5) result = month_compare();
+        if (choice == 3) { save_current(); result = (Input){0, 0, 0}; }
+        else if (choice == 4) result = month_compare();
         else result = report_print();
         if (result.end_of_input || result.signed_out) return result;
+        if (choice != 5) menu_pause();
     }
 }
 
-/* ==================== task1900.c ==================== */
 
+/* ==================== task1900.c ==================== */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1699,24 +1725,30 @@ int read_node(FILE *in, Node **out)
     return 0;
 }
 
-/* ==================== task2100.c ==================== */
 
+/* ==================== task2100.c ==================== */
 #include <stdio.h>
 #include <string.h>
 
 Input statistics(void)
 {
-    if (get_count() == 0) { printf("\n无记录，无法统计。\n"); return (Input){0, 0, 0}; }
+    if (get_count() == 0) { printf("\n无记录，无法统计。\n"); menu_pause(); return (Input){0, 0, 0}; }
     for (;;) {
         int choice, active = 0;
         int buckets[5] = {0, 0, 0, 0, 0};
         long total = get_count();
         Node *p;
-        if (total == 0) { printf("\n无记录，无法统计。\n"); return (Input){0, 0, 0}; }
-        printf("1 部门统计  2 应发分段  3 扣除合计  0 返回\n");
-        choice = ask_choice("请选择统计类型：", 0, 3);
+        if (total == 0) { printf("\n无记录，无法统计。\n"); menu_pause(); return (Input){0, 0, 0}; }
+        printf("1 部门统计  2 应发分段  3 扣除合计  4 工资排序  0 返回\n");
+        choice = ask_choice("请选择统计类型：", 0, 4);
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
+        if (choice == 4) {
+            Input sorted = sort();
+            if (sorted.end_of_input || sorted.signed_out) return sorted;
+            menu_pause();
+            continue;
+        }
         for (p = head; p != NULL; p = p->next) if (!p->deleted) ++active;
         if (active == 0) { printf("没有有效的工资记录。\n"); continue; }
         if (choice == 1) {
@@ -1766,11 +1798,12 @@ Input statistics(void)
                 for (i = 0; i < 7; ++i) printf("%s             %18.2f\n", label[i], sum[i]);
             }
         }
+        menu_pause();
     }
 }
 
-/* ==================== task2200.c ==================== */
 
+/* ==================== task2200.c ==================== */
 #include <stdio.h>
 #include <string.h>
 
