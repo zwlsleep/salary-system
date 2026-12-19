@@ -181,8 +181,14 @@ static void report_text_right(const char *s, size_t width, FILE *out)
 static void configure_console(void)
 {
 #if !defined(_MSC_VER) || _MSC_VER >= 1900
-    SetConsoleOutputCP(CP_UTF8);
-    SetConsoleCP(CP_UTF8);
+    const unsigned char *probe = (const unsigned char *)"企业";
+    if (probe[0] == 0xE4 && probe[1] == 0xBC) {
+        SetConsoleOutputCP(CP_UTF8);
+        SetConsoleCP(CP_UTF8);
+    } else {
+        SetConsoleOutputCP(936);
+        SetConsoleCP(936);
+    }
 #endif
 }
 #else
@@ -570,6 +576,7 @@ int valid_active(const Node *p)
 {
     const char *fields[3];
     int i;
+    size_t n;
     if (p == NULL || p->emp_id < EMP_ID_MIN || p->emp_id > EMP_ID_MAX
         || p->deleted != 0 || !isfinite(p->base_pay) || p->base_pay < 0.0
         || p->base_pay > 100000000.0) return 0;
@@ -578,7 +585,7 @@ int valid_active(const Node *p)
     fields[2] = p->title;
     for (i = 0; i < 3; ++i) {
         if (!memchr(fields[i], '\0', NAME_SIZE)) return 0;
-        size_t n = strlen(fields[i]);
+        n = strlen(fields[i]);
         if (n == 0 || n >= NAME_SIZE) return 0;
     }
     if (!memchr(p->remark, '\0', REMARK_SIZE)
@@ -1113,7 +1120,8 @@ Input month_compare(void)
     int other;
     char file[64];
     Node *a, *b, *other_head = NULL, *other_tail = NULL;
-    int rc;
+    Node *scan, *early, *late;
+    int i, rc;
     if (cur_month <= 0) { printf("请先打开要比较的本月档案。\n"); return (Input){1, 0, 0}; }
     if (!ask_period("对比历史年月（YYYY MM，0 取消）：", &other)) return (Input){1, 0, 0};
     if (other == 0) return (Input){0, 0, 0};
@@ -1140,8 +1148,8 @@ Input month_compare(void)
         report_text_right("实发差", 13, stdout);
         putchar('\n');
     }
-    for (int i = 0; i < 2; ++i) {
-        Node *scan = i == 0 ? head : other_head;
+    for (i = 0; i < 2; ++i) {
+        scan = i == 0 ? head : other_head;
         for (a = scan; a != NULL; a = a->next) {
             if (a->deleted) continue;
             b = find_effective(i == 0 ? other_head : head, a->emp_id);
@@ -1153,8 +1161,8 @@ Input month_compare(void)
                 continue;
             }
             if (i == 1) continue;
-            Node *early = cur_month < other ? a : b;
-            Node *late = cur_month < other ? b : a;
+            early = cur_month < other ? a : b;
+            late = cur_month < other ? b : a;
             printf("%06ld  ", a->emp_id);
             report_text_width(a->name, 10, stdout);
             putchar(' ');
@@ -1447,6 +1455,7 @@ int read_line(char **line, size_t *allocated)
     buffer = *line;
     capacity = *allocated;
     for (;;) {
+        size_t n;
         if (!read_chunk(chunk, sizeof chunk, &overflow)) {
             if (used > 0) {
                 *line = buffer;
@@ -1455,7 +1464,7 @@ int read_line(char **line, size_t *allocated)
             }
             return 0;
         }
-        size_t n = strlen(chunk);
+        n = strlen(chunk);
         if (n == 0 && used == 0) {
             if (buffer == NULL) {
                 buffer = malloc(1);
@@ -1472,9 +1481,11 @@ int read_line(char **line, size_t *allocated)
             return 1;
         }
         if (used + n + 1 > capacity) {
-            size_t next = capacity ? capacity * 2 : 128;
+            size_t next;
+            char *grown;
+            next = capacity ? capacity * 2 : 128;
             while (next < used + n + 1) next *= 2;
-            char *grown = realloc(buffer, next);
+            grown = realloc(buffer, next);
             if (grown == NULL) {
                 printf("\n内存不足，无法读取该行。\n");
                 if (buffer != NULL) free(buffer);
@@ -1500,10 +1511,11 @@ int ask_text(const char *prompt, char *out, size_t size, int required)
 {
     char *line = NULL;
     size_t capacity = 0;
+    int ok;
     for (;;) {
         printf("%s", prompt);
         fflush(stdout);
-        int ok = read_line(&line, &capacity);
+        ok = read_line(&line, &capacity);
         if (!ok) { free(line); return 0; }
         if (line[0] == '\0' && !required) {
             out[0] = '\0';
@@ -1663,9 +1675,9 @@ void print_money_column(double amount, size_t width)
 
 void menu_pause(void)
 {
+    int c;
     printf("按回车继续...");
     fflush(stdout);
-    int c;
     while ((c = getchar()) != '\n' && c != EOF) {}
 }
 
