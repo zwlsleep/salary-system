@@ -172,9 +172,29 @@ static void report_text_right(const char *s, size_t width, FILE *out)
 #include <stdio.h>
 #include <stdlib.h>
 
+#if defined(_MSC_VER) && _MSC_VER >= 1900
+#pragma execution_character_set("utf-8")
+#endif
+
+#if defined(_WIN32)
+#include <windows.h>
+static void configure_console(void)
+{
+#if !defined(_MSC_VER) || _MSC_VER >= 1900
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+#endif
+}
+#else
+static void configure_console(void)
+{
+}
+#endif
+
 int main(void)
 {
     Input state;
+    configure_console();
     setvbuf(stdin, NULL, _IONBF, 0);
     for (;;) {
         state = menu();
