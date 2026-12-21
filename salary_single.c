@@ -1294,6 +1294,37 @@ int open_period(int month)
     return 0;
 }
 
+static void open_or_create_period(int ym)
+{
+    char file[64];
+    int result;
+    if (!month_filename(ym, file, sizeof file)) return;
+    if (!exists_on_disk(file)) {
+        if (save_month(file, NULL) != 0) {
+            printf("无法新建该月份。\n");
+            return;
+        }
+        free_list(head);
+        head = tail = NULL;
+        count = 0;
+        cur_month = ym;
+        dirty = 0;
+        printf("该月份不存在，已新建并打开空档案 %s。\n", file);
+        return;
+    }
+    result = open_period(ym);
+    if (result == 0) {
+        long active = 0, removed = 0;
+        Node *p;
+        for (p = head; p != NULL; p = p->next) {
+            if (p->deleted) ++removed;
+            else ++active;
+        }
+        printf("已打开 %04d 年 %02d 月，有效记录 %ld，逻辑删除记录 %ld。\n",
+               ym / 100, ym % 100, active, removed);
+    }
+}
+
 int save_current(void)
 {
     char file[64];
@@ -1325,80 +1356,19 @@ int signed_out_with_changes(void)
     return 0;
 }
 
-static int create_period(void)
+static int open_history(void)
 {
     int ym;
-    char file[64];
     int ans;
-    if (!ask_period("要建立的档案年月（YYYY MM，0 取消）：", &ym)) return 0;
+    if (!ask_period("要打开的历史档案年月（YYYY MM，0 取消）：", &ym)) return 0;
     if (ym == 0) return 0;
-    if (!month_filename(ym, file, sizeof file)) return 0;
-    if (exists_on_disk(file)) {
-        printf("该月份已存在，可使用“打开历史月份”。\n");
-        return 0;
-    }
     if (dirty && cur_month > 0 && cur_month != ym) {
         ans = ask_choice("切换会放弃当前未保存的更改。(y=切换，n=取消，0=退出)：", 0, 1);
         if (ans == 0) return signed_out_with_changes();
         if (ans < 0) return 1;
         if (!ans) return 0;
     }
-    errno = 0;
-    if (save_month(file, NULL) != 0) {
-        printf("无法创建 %s。\n", file);
-        return 0;
-    }
-    if (cur_month != ym) free_list(head);
-    head = tail = NULL;
-    count = 0;
-    dirty = 0;
-    if (cur_month == ym) {
-        printf("可继续在当前档案中录入，或选择“保存本月”。\n");
-        return 0;
-    }
-    cur_month = ym;
-    printf("已新建并打开空档案 %s。\n", file);
-    return 0;
-}
-
-static int open_history(void)
-{
-    int ym;
-    int result;
-    if (!ask_period("要打开的历史档案年月（YYYY MM，0 取消）：", &ym)) return 0;
-    if (ym == 0) return 0;
-    if (dirty && cur_month > 0 && cur_month != ym) {
-        int ans = ask_choice("切换会放弃当前未保存的更改。(y=切换，n=取消，0=退出)：", 0, 1);
-        if (ans == 0) return signed_out_with_changes();
-        if (ans < 0) return 1;
-        if (!ans) return 0;
-    }
-    result = open_period(ym);
-    if (result == 0) {
-        long active = 0, removed = 0;
-        Node *p;
-        for (p = head; p != NULL; p = p->next) {
-            if (p->deleted) ++removed;
-            else ++active;
-        }
-        printf("已打开 %04d 年 %02d 月，有效记录 %ld，逻辑删除记录 %ld。\n", ym / 100, ym % 100, active, removed);
-    } else if (result == 2) {
-        int ans = ask_choice("文件不存在。是否新建这个月份？(y=是，n=取消，0=退出)：", 0, 1);
-        if (ans == 0) return signed_out_with_changes();
-        if (ans < 0) return 1;
-        if (ans) {
-            char file[64];
-            if (!month_filename(ym, file, sizeof file)) return 0;
-            if (!month_exists(ym) && save_month(file, NULL) == 0) {
-                free_list(head);
-                head = tail = NULL;
-                count = 0;
-                cur_month = ym;
-                dirty = 0;
-                printf("已新建并打开空档案 %s。\n", file);
-            } else printf("无法新建该月份，当前状态不变。\n");
-        }
-    }
+    open_or_create_period(ym);
     return 0;
 }
 
@@ -1461,26 +1431,23 @@ static int collect_months(int *months, int limit)
 int startup_select_period(void)
 {
     int months[120];
-    int n, choice, i;
+    int n, choice, i, ym;
     n = collect_months(months, 120);
     if (n <= 0) return 0;
     printf("\n检测到已有档案月份：\n");
     for (i = 0; i < n; ++i)
         printf(" %2d. %04d 年 %02d 月\n", i + 1, months[i] / 100, months[i] % 100);
     printf("  0. 不打开\n");
-    choice = ask_choice("请选择要打开的月份：", 0, n);
+    printf(" %2d. 打开其他年月（若不存在则新建月份）\n", n + 1);
+    choice = ask_choice("请选择要打开的月份：", 0, n + 1);
     if (choice < 0) return -1;
     if (choice == 0) return 0;
-    if (open_period(months[choice - 1]) == 0) {
-        long active = 0, removed = 0;
-        Node *p;
-        for (p = head; p != NULL; p = p->next) {
-            if (p->deleted) ++removed;
-            else ++active;
-        }
-        printf("已打开 %04d 年 %02d 月，有效记录 %ld，逻辑删除记录 %ld。\n",
-               months[choice - 1] / 100, months[choice - 1] % 100, active, removed);
+    if (choice == n + 1) {
+        if (!ask_period("要打开的年月（YYYY MM，0 取消）：", &ym)) return -1;
+        if (ym != 0) open_or_create_period(ym);
+        return 0;
     }
+    open_or_create_period(months[choice - 1]);
     return 0;
 }
 
@@ -1491,30 +1458,24 @@ Input month_manage(void)
         Input result;
         printf("\n--- 月度档案 ---");
         if (cur_month > 0) printf("（当前 %04d%02d）", cur_month / 100, cur_month % 100);
-        printf("\n 1. 新建月份\n 2. 打开历史月份\n"
-               " 3. 保存本月   4. 跨月对比   5. 汇总报表 / 工资条\n"
+        printf("\n 1. 打开历史月份（若不存在则新建月份）\n"
+               " 2. 保存本月   3. 跨月对比   4. 汇总报表 / 工资条\n"
                " 0. 返回\n");
-        choice = ask_choice("请选择：", 0, 5);
+        choice = ask_choice("请选择：", 0, 4);
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
         if (choice == 1) {
-            int st = create_period();
-            if (st) return (Input){0, 0, st};
-            menu_pause();
-            continue;
-        }
-        if (choice == 2) {
             int st = open_history();
             if (st) return (Input){0, 0, st};
             menu_pause();
             continue;
         }
-        if (cur_month <= 0) { printf("请先新建或打开月份。\n"); continue; }
-        if (choice == 3) { save_current(); result = (Input){0, 0, 0}; }
-        else if (choice == 4) result = month_compare();
+        if (cur_month <= 0) { printf("请先打开月份。\n"); continue; }
+        if (choice == 2) { save_current(); result = (Input){0, 0, 0}; }
+        else if (choice == 3) result = month_compare();
         else result = report_print();
         if (result.end_of_input || result.signed_out) return result;
-        if (choice != 5) menu_pause();
+        if (choice != 4) menu_pause();
     }
 }
 
