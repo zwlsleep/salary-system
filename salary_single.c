@@ -1378,22 +1378,6 @@ int signed_out_with_changes(void)
     return 0;
 }
 
-static int open_history(void)
-{
-    int ym;
-    int ans;
-    if (!ask_period("要打开的历史档案年月（YYYY MM，0 取消）：", &ym)) return 0;
-    if (ym == 0) return 0;
-    if (dirty && cur_month > 0 && cur_month != ym) {
-        ans = ask_choice("切换会放弃当前未保存的更改。(y=切换，n=取消，0=退出)：", 0, 1);
-        if (ans == 0) return signed_out_with_changes();
-        if (ans < 0) return 1;
-        if (!ans) return 0;
-    }
-    open_or_create_period(ym);
-    return 0;
-}
-
 static int parse_archive_name(const char *name)
 {
     char expected[64];
@@ -1480,27 +1464,20 @@ Input month_manage(void)
         Input result;
         printf("\n--- 月度档案 ---");
         if (cur_month > 0) printf("（当前 %04d%02d）", cur_month / 100, cur_month % 100);
-        printf("\n 1. 打开历史月份（若不存在则新建月份）\n"
-               " 2. 保存本月   3. 跨月对比   4. 汇总报表 / 工资条\n"
+        printf("\n 1. 保存本月   2. 跨月对比   3. 汇总报表 / 工资条\n"
                " 0. 返回\n");
-        choice = ask_choice("请选择：", 0, 4);
+        choice = ask_choice("请选择：", 0, 3);
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
         if (choice == 1) {
-            int st = open_history();
-            if (st) return (Input){0, 0, st};
-            menu_pause();
-            continue;
-        }
-        if (choice == 2) {
             if (cur_month <= 0 && !ensure_month_open()) continue;
             save_current();
             result = (Input){0, 0, 0};
         }
-        else if (choice == 3) result = month_compare();
+        else if (choice == 2) result = month_compare();
         else result = report_print();
         if (result.end_of_input || result.signed_out) return result;
-        if (choice != 4) menu_pause();
+        if (choice != 3) menu_pause();
     }
 }
 
