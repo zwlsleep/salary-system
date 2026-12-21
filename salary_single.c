@@ -1,9 +1,31 @@
-﻿/* 企业员工薪资管理系统 —— 单文件可运行版本（C11） */
+﻿/* 企业员工薪资管理系统 —— 单文件独立版本（C11） */
 
-#ifndef TASK1A_H
-#define TASK1A_H
-
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(_MSC_VER) && _MSC_VER >= 1900
+#pragma execution_character_set("utf-8")
+#endif
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dirent.h>
+#endif
+
+#ifndef SALARY_TESTING
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+#endif
 
 #define NAME_SIZE 20
 #define DEPT_SIZE 20
@@ -51,13 +73,6 @@ extern Node* tail;
 extern long count;
 extern int cur_month;
 extern int dirty;
-
-#endif
-
-#ifndef TASK1B_H
-#define TASK1B_H
-
-#include <stdio.h>
 
 struct menu_state {
     int end_of_input;
@@ -132,12 +147,6 @@ int print_page(const Node *first, int show_deleted);
 void print_report(void);
 int print_reports(const char *filename, int summary);
 
-#endif
-
-#ifndef OAHELP_H
-#define OAHELP_H
-
-
 static size_t report_text_columns(const char *s)
 {
     size_t pos = 0, used = 0;
@@ -167,20 +176,9 @@ static void report_text_right(const char *s, size_t width, FILE *out)
     fputs(s, out);
 }
 
-#endif
-
-
-/* ==================== task1000.c ==================== */
-
-#include <stdio.h>
-#include <stdlib.h>
-
-#if defined(_MSC_VER) && _MSC_VER >= 1900
-#pragma execution_character_set("utf-8")
-#endif
+/* ==================== 程序入口与 Windows 控制台编码配置 ==================== */
 
 #if defined(_WIN32)
-#include <windows.h>
 static void configure_console(void)
 {
 #if !defined(_MSC_VER) || _MSC_VER >= 1900
@@ -223,12 +221,7 @@ int main(void)
     return 0;
 }
 
-
-/* ==================== task1001.c ==================== */
-
-#include <stdio.h>
-#include <string.h>
-#include <stdlib.h>
+/* ==================== 主菜单与职工管理菜单 ==================== */
 
 void print_menu(void)
 {
@@ -307,9 +300,7 @@ Input menu(void)
     }
 }
 
-
-/* ==================== task1010.c ==================== */
-#include <math.h>
+/* ==================== 工资、个税与五险一金计算 ==================== */
 
 static double round_money(double amount)
 {
@@ -350,9 +341,7 @@ double calc_tax(double taxable)
     return round_money(taxable * rate - deduction);
 }
 
-
-/* ==================== task1030.c ==================== */
-#include <stdlib.h>
+/* ==================== 全局链表状态与链表基础操作 ==================== */
 
 Node* head = NULL;
 Node* tail = NULL;
@@ -404,12 +393,7 @@ void recalc_if_active(void)
     if (head != NULL && cur_month > 0) calc_all();
 }
 
-
-/* ==================== task1031.c ==================== */
-#include <errno.h>
-#include <limits.h>
-#include <string.h>
-#include <stdlib.h>
+/* ==================== 档案文件读取与解析 ==================== */
 
 static void trim_line_end(char *s)
 {
@@ -474,10 +458,7 @@ int load_month(const char* file, Node** out_head, Node** out_tail)
     return 0;
 }
 
-
-/* ==================== task1032.c ==================== */
-#include <stdio.h>
-#include <string.h>
+/* ==================== 档案文件保存 ==================== */
 
 /* 以 UTF-8 文本格式保存，文件可直接用记事本/编辑器查看。
    返回 0 成功，非 0 失败。 */
@@ -548,10 +529,7 @@ fail:
     return 1;
 }
 
-
-/* ==================== task1034.c ==================== */
-#include <string.h>
-#include <math.h>
+/* ==================== 记录校验、计数与编号查找 ==================== */
 
 Node* find_by_id(Node* head, long id)
 {
@@ -613,10 +591,7 @@ int valid_active(const Node *p)
     return 1;
 }
 
-
-/* ==================== task1100.c ==================== */
-#include <stdio.h>
-#include <string.h>
+/* ==================== 职工列表显示与分页 ==================== */
 
 static void print_text_column(const char *text, size_t width)
 {
@@ -693,10 +668,7 @@ Input display(void)
     }
 }
 
-
-/* ==================== task1200.c ==================== */
-#include <stdio.h>
-#include <stdlib.h>
+/* ==================== 录入职工记录 ==================== */
 
 static Node *input_record(Node *p)
 {
@@ -757,10 +729,7 @@ Input add_record(void)
     return (Input){0, 0, 0};
 }
 
-
-/* ==================== task1300.c ==================== */
-#include <stdio.h>
-#include <stdlib.h>
+/* ==================== 删除、恢复与永久删除职工记录 ==================== */
 
 Input del_record(void)
 {
@@ -821,9 +790,7 @@ Input del_record(void)
     return (Input){0, 0, 0};
 }
 
-
-/* ==================== task1310.c ==================== */
-#include <stdlib.h>
+/* ==================== 链表节点摘除 ==================== */
 
 Node* remove_node(Node* p)
 {
@@ -848,13 +815,7 @@ Node* remove_node(Node* p)
     return count == 0 ? NULL : (head != NULL ? head : tail);
 }
 
-
-/* ==================== task1400.c ==================== */
-#include <stdio.h>
-#include <string.h>
-#include <math.h>
-#include <stdlib.h>
-#include <ctype.h>
+/* ==================== 职工记录查询 ==================== */
 
 static int contains(const char *text, const char *query)
 {
@@ -965,12 +926,7 @@ Input find(void)
     return query_records();
 }
 
-
-/* ==================== task1500.c ==================== */
-#include <stdio.h>
-#include <string.h>
-#include <stdlib.h>
-#include <math.h>
+/* ==================== 修改职工记录 ==================== */
 
 static int edit_text(const char *prompt, char *value, size_t size)
 {
@@ -1049,11 +1005,7 @@ Input modify(void)
     return (Input){0, 0, 0};
 }
 
-
-/* ==================== task1600.c ==================== */
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+/* ==================== 职工记录排序 ==================== */
 
 static int sort_field = 1;
 static int sort_direction = -1;
@@ -1123,9 +1075,7 @@ Input sort(void)
     return (Input){0, 0, 0};
 }
 
-
-/* ==================== task1700.c ==================== */
-#include <stdio.h>
+/* ==================== 使用说明 ==================== */
 
 Input help(void)
 {
@@ -1145,11 +1095,7 @@ Input help(void)
     return (Input){0, 0, 0};
 }
 
-
-/* ==================== task1800-compat.c ==================== */
-#include <stdio.h>
-#include <string.h>
-#include <stdlib.h>
+/* ==================== 跨月对比、汇总报表与工资条 ==================== */
 
 static void compare_money_cell(int present, double value)
 {
@@ -1257,19 +1203,7 @@ Input report_print(void)
     }
 }
 
-
-/* ==================== task1800.c ==================== */
-
-#include <stdio.h>
-#include <string.h>
-#include <stdlib.h>
-#include <errno.h>
-
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <dirent.h>
-#endif
+/* ==================== 月度档案、历史月份读取与月份数据汇总 ==================== */
 
 int month_filename(int month, char *out, size_t size)
 {
@@ -1581,21 +1515,7 @@ Input month_manage(void)
     }
 }
 
-/* ==================== task1900.c ==================== */
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <math.h>
-#include <limits.h>
-
-#ifndef SALARY_TESTING
-#ifdef _WIN32
-#include <io.h>
-#else
-#include <unistd.h>
-#endif
-#endif
+/* ==================== 控制台输入校验与金额格式化 ==================== */
 
 void print_newline(void)
 {
@@ -1968,10 +1888,7 @@ int read_node(FILE *in, Node **out)
     return 0;
 }
 
-
-/* ==================== task2100.c ==================== */
-#include <stdio.h>
-#include <string.h>
+/* ==================== 统计汇总与排序菜单 ==================== */
 
 Input statistics(void)
 {
@@ -2065,10 +1982,7 @@ Input statistics(void)
     }
 }
 
-
-/* ==================== task2200.c ==================== */
-#include <stdio.h>
-#include <string.h>
+/* ==================== 汇总报表与工资条输出 ==================== */
 
 static void view_report(FILE *out, int summary)
 {
