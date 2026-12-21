@@ -1449,7 +1449,7 @@ static int collect_months(int *months, int limit)
     for (i = 1; i < n; ++i) {
         int value = months[i];
         j = i - 1;
-        while (j >= 0 && months[j] < value) {
+        while (j >= 0 && months[j] > value) {
             months[j + 1] = months[j];
             --j;
         }
