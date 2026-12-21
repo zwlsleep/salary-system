@@ -123,7 +123,6 @@ int month_exists(int month);
 int open_period(int month);
 int save_current(void);
 int signed_out_with_changes(void);
-int startup_select_period(void);
 int ensure_month_open(void);
 Node *find_effective(Node *first, long id);
 void print_record(const Node *p, int index);
@@ -205,10 +204,6 @@ int main(void)
     Input state;
     configure_console();
     setvbuf(stdin, NULL, _IONBF, 0);
-    if (startup_select_period() < 0) {
-        free_list(head);
-        return 0;
-    }
     for (;;) {
         state = menu();
         if (state.end_of_input) {
@@ -1245,12 +1240,6 @@ Input report_print(void)
 #include <stdlib.h>
 #include <errno.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <dirent.h>
-#endif
-
 int month_filename(int month, char *out, size_t size)
 {
     int y = month / 100;
@@ -1375,85 +1364,6 @@ int signed_out_with_changes(void)
         dirty = 0;
         return 1;
     }
-    return 0;
-}
-
-static int parse_archive_name(const char *name)
-{
-    char expected[64];
-    int i, ym = 0;
-    if (strlen(name) != 14) return 0;
-    if (strncmp(name, "sal_", 4) != 0 || strcmp(name + 10, ".dat") != 0) return 0;
-    for (i = 4; i < 10; ++i) {
-        if (name[i] < '0' || name[i] > '9') return 0;
-        ym = ym * 10 + (name[i] - '0');
-    }
-    if (!month_filename(ym, expected, sizeof expected)) return 0;
-    return strcmp(expected, name) == 0 ? ym : 0;
-}
-
-static void add_month(int *months, int *count, int limit, int ym)
-{
-    int i;
-    if (ym <= 0 || *count >= limit) return;
-    for (i = 0; i < *count; ++i) if (months[i] == ym) return;
-    months[(*count)++] = ym;
-}
-
-static int collect_months(int *months, int limit)
-{
-    int n = 0;
-    int i, j;
-#ifdef _WIN32
-    WIN32_FIND_DATAA data;
-    HANDLE handle;
-    handle = FindFirstFileA("sal_*.dat", &data);
-    if (handle == INVALID_HANDLE_VALUE) return 0;
-    do {
-        add_month(months, &n, limit, parse_archive_name(data.cFileName));
-    } while (FindNextFileA(handle, &data));
-    FindClose(handle);
-#else
-    DIR *dir;
-    struct dirent *entry;
-    dir = opendir(".");
-    if (dir == NULL) return 0;
-    while ((entry = readdir(dir)) != NULL)
-        add_month(months, &n, limit, parse_archive_name(entry->d_name));
-    closedir(dir);
-#endif
-    for (i = 1; i < n; ++i) {
-        int value = months[i];
-        j = i - 1;
-        while (j >= 0 && months[j] > value) {
-            months[j + 1] = months[j];
-            --j;
-        }
-        months[j + 1] = value;
-    }
-    return n;
-}
-
-int startup_select_period(void)
-{
-    int months[120];
-    int n, choice, i, ym;
-    n = collect_months(months, 120);
-    if (n <= 0) return 0;
-    printf("\n检测到已有档案月份：\n");
-    for (i = 0; i < n; ++i)
-        printf(" %2d. %04d 年 %02d 月\n", i + 1, months[i] / 100, months[i] % 100);
-    printf("  0. 不打开\n");
-    printf(" %2d. 打开其他年月（若不存在则新建月份）\n", n + 1);
-    choice = ask_choice("请选择要打开的月份：", 0, n + 1);
-    if (choice < 0) return -1;
-    if (choice == 0) return 0;
-    if (choice == n + 1) {
-        if (!ask_period("要打开的年月（YYYY MM，0 取消）：", &ym)) return -1;
-        if (ym != 0) open_or_create_period(ym);
-        return 0;
-    }
-    open_or_create_period(months[choice - 1]);
     return 0;
 }
 
