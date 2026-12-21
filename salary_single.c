@@ -124,6 +124,7 @@ int open_period(int month);
 int save_current(void);
 int signed_out_with_changes(void);
 int startup_select_period(void);
+int ensure_month_open(void);
 Node *find_effective(Node *first, long id);
 void print_record(const Node *p, int index);
 void print_record_head(void);
@@ -676,6 +677,7 @@ void print_page(const Node *first, int show_deleted)
 
 Input display(void)
 {
+    if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 0, 0};
     for (;;) {
         int choice = ask_choice("1 有效记录  2 含已删除  0 返回：", 0, 2);
         if (choice < 0) return (Input){1, 0, 0};
@@ -729,7 +731,7 @@ Input add_record(void)
 {
     long id;
     Node *p;
-    if (cur_month <= 0) { printf("请先新建或打开月份。\n"); return (Input){0, 0, 0}; }
+    if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 0, 0};
     if (!ask_emp_id("六位职工编号（输入 0 返回）：", &id)) return (Input){1, 0, 0};
     if (id == 0) return (Input){0, 0, 0};
     if (exist(id)) { printf("编号已存在。\n"); return (Input){0, 0, 0}; }
@@ -760,7 +762,7 @@ Input del_record(void)
     Node *p;
     int action;
     int was_dirty;
-    if (cur_month <= 0) { printf("请先新建或打开月份。\n"); return (Input){0, 0, 0}; }
+    if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 0, 0};
     if (!ask_emp_id("职工编号（0 返回）：", &id)) return (Input){1, 0, 0};
     if (id == 0) return (Input){0, 0, 0};
     p = find_by_id(head, id);
@@ -952,6 +954,7 @@ static Input query_records(void)
 
 Input find(void)
 {
+    if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 0, 0};
     return query_records();
 }
 
@@ -1006,7 +1009,7 @@ Input modify(void)
     Node *p;
     Node copy;
     long id;
-    if (cur_month <= 0) { printf("请先新建或打开月份。\n"); return (Input){0, 0, 0}; }
+    if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 0, 0};
     if (!ask_emp_id("六位职工编号（0 返回）：", &id)) return (Input){1, 0, 0};
     if (id == 0) return (Input){0, 0, 0};
     p = find_effective(head, id);
@@ -1149,16 +1152,25 @@ Input month_compare(void)
     Node *a, *b, *other_head = NULL, *other_tail = NULL;
     Node *scan, *early, *late;
     int i, rc;
-    if (cur_month <= 0) { printf("请先打开要比较的本月档案。\n"); return (Input){1, 0, 0}; }
-    if (!ask_period("对比历史年月（YYYY MM，0 取消）：", &other)) return (Input){1, 0, 0};
+    if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 0, 0};
+    if (!ask_period("对比历史年月（YYYY MM，不存在则新建，0 取消）：", &other)) return (Input){1, 0, 0};
     if (other == 0) return (Input){0, 0, 0};
     if (other == cur_month || !month_filename(other, file, sizeof file)) {
         printf("请选择另一个有效月份。\n"); return (Input){0, 0, 0};
     }
-    rc = load_month(file, &other_head, &other_tail);
-    if (rc != 0) {
-        printf("对比档案无法读取或格式无效（%s）。\n", file);
-        return (Input){0, 0, 0};
+    if (!month_exists(other)) {
+        if (save_month(file, NULL) != 0) {
+            printf("无法新建对比月份（%s）。\n", file);
+            return (Input){0, 0, 0};
+        }
+        other_head = NULL;
+        other_tail = NULL;
+    } else {
+        rc = load_month(file, &other_head, &other_tail);
+        if (rc != 0) {
+            printf("对比档案无法读取或格式无效（%s）。\n", file);
+            return (Input){0, 0, 0};
+        }
     }
     printf("本月 %04d%02d 对比历史 %04d%02d，差=本月-历史；%s先显示的月份。\n", cur_month / 100, cur_month % 100,
            other / 100, other % 100, cur_month < other ? "历史" : "本月");
@@ -1205,7 +1217,7 @@ Input month_compare(void)
 Input report_print(void)
 {
     char file[64];
-    if (cur_month <= 0) { printf("请先打开月份。\n"); return (Input){0, 0, 0}; }
+    if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 0, 0};
     for (;;) {
         int choice;
         printf("1 汇总报表（当前屏显示）  2 工资条写文件  0 返回\n");
@@ -1323,6 +1335,16 @@ static void open_or_create_period(int ym)
         printf("已打开 %04d 年 %02d 月，有效记录 %ld，逻辑删除记录 %ld。\n",
                ym / 100, ym % 100, active, removed);
     }
+}
+
+int ensure_month_open(void)
+{
+    int ym;
+    if (cur_month > 0) return 1;
+    if (!ask_period("当前未打开月份，请输入要打开或新建的年月（YYYY MM，不存在则新建，0 取消）：", &ym)) return 0;
+    if (ym == 0) return 0;
+    open_or_create_period(ym);
+    return cur_month > 0;
 }
 
 int save_current(void)
@@ -1470,8 +1492,11 @@ Input month_manage(void)
             menu_pause();
             continue;
         }
-        if (cur_month <= 0) { printf("请先打开月份。\n"); continue; }
-        if (choice == 2) { save_current(); result = (Input){0, 0, 0}; }
+        if (choice == 2) {
+            if (cur_month <= 0 && !ensure_month_open()) continue;
+            save_current();
+            result = (Input){0, 0, 0};
+        }
         else if (choice == 3) result = month_compare();
         else result = report_print();
         if (result.end_of_input || result.signed_out) return result;
@@ -1869,6 +1894,7 @@ int read_node(FILE *in, Node **out)
 
 Input statistics(void)
 {
+    if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 0, 0};
     if (get_count() == 0) { printf("\n无记录，无法统计。\n"); menu_pause(); return (Input){0, 0, 0}; }
     for (;;) {
         int choice, active = 0;
