@@ -1251,6 +1251,12 @@ Input report_print(void)
 #include <stdlib.h>
 #include <errno.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dirent.h>
+#endif
+
 int month_filename(int month, char *out, size_t size)
 {
     int y = month / 100;
@@ -1347,11 +1353,9 @@ int ensure_month_open(void)
     return cur_month > 0;
 }
 
-int choose_month(void)
+static int switch_month(int ym)
 {
-    int ym, ans;
-    if (!ask_period("要打开或新建的年月（YYYY MM，不存在则新建，0 取消）：", &ym)) return -1;
-    if (ym == 0) return -1;
+    int ans;
     if (dirty && cur_month > 0 && cur_month != ym) {
         ans = ask_choice("切换会放弃当前未保存的更改。(y=切换，n=取消，0=退出)：", 0, 1);
         if (ans == 0) return signed_out_with_changes() ? 1 : -1;
@@ -1359,6 +1363,144 @@ int choose_month(void)
     }
     open_or_create_period(ym);
     return 0;
+}
+
+int choose_month(void)
+{
+    int ym;
+    if (!ask_period("要打开或新建的年月（YYYY MM，不存在则新建，0 取消）：", &ym)) return -1;
+    if (ym == 0) return -1;
+    return switch_month(ym);
+}
+
+static int parse_archive_name(const char *name)
+{
+    char expected[64];
+    int i, ym = 0;
+    if (strlen(name) != 14) return 0;
+    if (strncmp(name, "sal_", 4) != 0 || strcmp(name + 10, ".dat") != 0) return 0;
+    for (i = 4; i < 10; ++i) {
+        if (name[i] < '0' || name[i] > '9') return 0;
+        ym = ym * 10 + (name[i] - '0');
+    }
+    if (!month_filename(ym, expected, sizeof expected)) return 0;
+    return strcmp(expected, name) == 0 ? ym : 0;
+}
+
+static void add_month(int *months, int *count, int limit, int ym)
+{
+    int i;
+    if (ym <= 0 || *count >= limit) return;
+    for (i = 0; i < *count; ++i) if (months[i] == ym) return;
+    months[(*count)++] = ym;
+}
+
+static int collect_months(int *months, int limit)
+{
+    int n = 0;
+    int i, j;
+#ifdef _WIN32
+    WIN32_FIND_DATAA data;
+    HANDLE handle;
+    handle = FindFirstFileA("sal_*.dat", &data);
+    if (handle == INVALID_HANDLE_VALUE) return 0;
+    do {
+        add_month(months, &n, limit, parse_archive_name(data.cFileName));
+    } while (FindNextFileA(handle, &data));
+    FindClose(handle);
+#else
+    DIR *dir;
+    struct dirent *entry;
+    dir = opendir(".");
+    if (dir == NULL) return 0;
+    while ((entry = readdir(dir)) != NULL)
+        add_month(months, &n, limit, parse_archive_name(entry->d_name));
+    closedir(dir);
+#endif
+    for (i = 1; i < n; ++i) {
+        int value = months[i];
+        j = i - 1;
+        while (j >= 0 && months[j] > value) {
+            months[j + 1] = months[j];
+            --j;
+        }
+        months[j + 1] = value;
+    }
+    return n;
+}
+
+/* 0 已读取, 1 退出, -1 取消/保留, -2 EOF */
+static int read_history_month(void)
+{
+    int months[120];
+    int n, choice, i, ym;
+    n = collect_months(months, 120);
+    if (n <= 0) return -1;
+    printf("\n检测到已有档案月份：\n");
+    for (i = 0; i < n; ++i)
+        printf(" %2d. %04d 年 %02d 月\n", i + 1, months[i] / 100, months[i] % 100);
+    if (cur_month > 0) printf("  0. 保留当前月份\n");
+    else printf("  0. 不读取\n");
+    printf(" %2d. 读取其他年月（若不存在则新建月份）\n", n + 1);
+    choice = ask_choice("请选择要读取的月份：", 0, n + 1);
+    if (choice < 0) return -2;
+    if (choice == 0) return -1;
+    if (choice == n + 1) {
+        if (!ask_period("要读取的年月（YYYY MM，0 取消）：", &ym)) return -2;
+        if (ym == 0) return -1;
+        return switch_month(ym);
+    }
+    return switch_month(months[choice - 1]);
+}
+
+static void list_all_months(void)
+{
+    int months[120];
+    int n = collect_months(months, 120);
+    int i;
+    if (n <= 0) { printf("\n暂无任何月份档案。\n"); return; }
+    printf("\n所有月份数据：\n");
+    report_text_width("月份", 10, stdout);
+    report_text_right("有效人数", 10, stdout);
+    report_text_right("已删记录", 10, stdout);
+    report_text_right("应发合计", 14, stdout);
+    report_text_right("扣除合计", 14, stdout);
+    report_text_right("实发合计", 14, stdout);
+    putchar('\n');
+    for (i = 0; i < n; ++i) {
+        char file[64];
+        char col[6][32];
+        Node *mhead = NULL, *mtail = NULL, *p;
+        long active = 0, deleted = 0;
+        double gross = 0.0, deduct = 0.0, net = 0.0;
+        snprintf(col[0], sizeof col[0], "%04d-%02d", months[i] / 100, months[i] % 100);
+        report_text_width(col[0], 10, stdout);
+        if (!month_filename(months[i], file, sizeof file)
+            || load_month(file, &mhead, &mtail) != 0) {
+            printf("读取失败\n");
+            free_list(mhead);
+            continue;
+        }
+        for (p = mhead; p != NULL; p = p->next) {
+            if (p->deleted) { ++deleted; continue; }
+            ++active;
+            gross += p->gross;
+            deduct += p->total_deduct;
+            net += p->net;
+        }
+        snprintf(col[1], sizeof col[1], "%ld", active);
+        snprintf(col[2], sizeof col[2], "%ld", deleted);
+        snprintf(col[3], sizeof col[3], "%.2f", gross);
+        snprintf(col[4], sizeof col[4], "%.2f", deduct);
+        snprintf(col[5], sizeof col[5], "%.2f", net);
+        report_text_right(col[1], 10, stdout);
+        report_text_right(col[2], 10, stdout);
+        report_text_right(col[3], 14, stdout);
+        report_text_right(col[4], 14, stdout);
+        report_text_right(col[5], 14, stdout);
+        putchar('\n');
+        free_list(mhead);
+    }
 }
 
 int save_current(void)
@@ -1394,29 +1536,36 @@ int signed_out_with_changes(void)
 
 Input month_manage(void)
 {
+    int pick = read_history_month();
+    if (pick == -2) return (Input){1, 0, 0};
+    if (pick == 1) return (Input){0, 0, 1};
     for (;;) {
         int choice;
         Input result;
         printf("\n--- 月度档案 ---");
         if (cur_month > 0) printf("（当前 %04d%02d）", cur_month / 100, cur_month % 100);
-        printf("\n 1. 跨月对比   2. 汇总报表 / 工资条   3. 保存本月\n"
+        printf("\n 1. 列出所有月份数据\n"
+               " 2. 跨月对比   3. 汇总报表 / 工资条   4. 保存本月\n"
                " 0. 返回\n");
-        choice = ask_choice("请选择：", 0, 3);
+        choice = ask_choice("请选择：", 0, 4);
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
-        if (choice == 3) {
+        if (choice == 1) {
+            list_all_months();
+            result = (Input){0, 0, 0};
+        }
+        else if (choice == 2) result = month_compare();
+        else if (choice == 3) result = report_print();
+        else {
             if (cur_month <= 0 && !ensure_month_open()) continue;
             save_current();
             result = (Input){0, 0, 0};
         }
-        else if (choice == 1) result = month_compare();
-        else result = report_print();
         if (result.end_of_input || result.signed_out) return result;
         if (result.input_error) continue;
-        if (choice != 2) menu_pause();
+        if (choice != 3) menu_pause();
     }
 }
-
 
 /* ==================== task1900.c ==================== */
 
