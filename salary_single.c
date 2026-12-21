@@ -50,6 +50,7 @@ extern Node* head;
 extern Node* tail;
 extern long count;
 extern int cur_month;
+extern int dirty;
 
 #endif
 
@@ -122,6 +123,7 @@ int month_exists(int month);
 int open_period(int month);
 int save_current(void);
 int signed_out_with_changes(void);
+int startup_select_period(void);
 Node *find_effective(Node *first, long id);
 void print_record(const Node *p, int index);
 void print_record_head(void);
@@ -202,17 +204,25 @@ int main(void)
     Input state;
     configure_console();
     setvbuf(stdin, NULL, _IONBF, 0);
+    if (startup_select_period() < 0) {
+        free_list(head);
+        return 0;
+    }
     for (;;) {
         state = menu();
         if (state.end_of_input) {
-            if (cur_month > 0 && signed_out_with_changes()) break;
+            if (cur_month > 0 && dirty && signed_out_with_changes()) break;
             if (feof(stdin)) break;
             clearerr(stdin);
-        } else if (state.signed_out) break;
+        } else if (state.signed_out) {
+            if (cur_month > 0 && dirty && !signed_out_with_changes()) continue;
+            break;
+        }
     }
     free_list(head);
     head = tail = NULL;
     count = cur_month = 0;
+    dirty = 0;
     return 0;
 }
 
@@ -342,6 +352,7 @@ Node* head = NULL;
 Node* tail = NULL;
 long count = 0;
 int cur_month = 0;
+int dirty = 0;
 
 void free_list(Node *first)
 {
@@ -694,11 +705,13 @@ static Node *input_record(Node *p)
 
 static int commit_new(Node *p)
 {
+    int was_dirty = dirty;
     calc_salary(p);
     if (!append_node(p)) {
         printf("编号重复或记录输入无效，未添加。\n");
         return 0;
     }
+    dirty = 1;
     if (save_current() == 0) {
         printf("新增完成。\n");
         return 1;
@@ -708,6 +721,7 @@ static int commit_new(Node *p)
     tail = p->prev;
     p->prev = p->next = NULL;
     count = get_count();
+    dirty = was_dirty;
     return 0;
 }
 
@@ -745,6 +759,7 @@ Input del_record(void)
     long id;
     Node *p;
     int action;
+    int was_dirty;
     if (cur_month <= 0) { printf("请先新建或打开月份。\n"); return (Input){0, 0, 0}; }
     if (!ask_emp_id("职工编号（0 返回）：", &id)) return (Input){1, 0, 0};
     if (id == 0) return (Input){0, 0, 0};
@@ -756,9 +771,11 @@ Input del_record(void)
         action = ask_choice("请选择：", 0, 2);
         if (action < 0) return (Input){1, 0, 0};
         if (action == 1 && ask_yes_no("确认恢复")) {
+            was_dirty = dirty;
             p->deleted = 0;
+            dirty = 1;
             if (save_current() == 0) printf("已恢复。\n");
-            else p->deleted = 1;
+            else { p->deleted = 1; dirty = was_dirty; }
         } else if (action == 2 && ask_yes_no("确认永久删除、不可恢复")) {
             Node *prev = p->prev, *next = p->next;
             if (prev != NULL) prev->next = next;
@@ -766,11 +783,14 @@ Input del_record(void)
             if (next != NULL) next->prev = prev;
             else tail = prev;
             count = get_count();
+            was_dirty = dirty;
+            dirty = 1;
             if (save_current() == 0) {
                 p->prev = p->next = NULL;
                 free(p);
                 printf("已永久删除。\n");
             } else {
+                dirty = was_dirty;
                 p->prev = prev;
                 p->next = next;
                 if (prev != NULL) prev->next = p;
@@ -782,9 +802,11 @@ Input del_record(void)
         }
     } else {
         if (ask_yes_no("确认逻辑删除（可恢复）")) {
+            was_dirty = dirty;
             p->deleted = 1;
+            dirty = 1;
             if (save_current() == 0) printf("已逻辑删除。\n");
-            else p->deleted = 0;
+            else { p->deleted = 0; dirty = was_dirty; }
         } else printf("已取消。\n");
     }
     return (Input){0, 0, 0};
@@ -1005,12 +1027,14 @@ Input modify(void)
     if (ask_yes_no("确认保存修改")) {
         Node *prev = p->prev, *next = p->next, *held = p;
         Node original = *p;
+        int was_dirty = dirty;
         *p = copy;
         p->prev = prev;
         p->next = next;
         p = held;
+        dirty = 1;
         if (save_current() == 0) printf("已修改。\n");
-        else *p = original;
+        else { *p = original; dirty = was_dirty; }
     } else printf("已取消。\n");
     return (Input){0, 0, 0};
 }
@@ -1068,7 +1092,7 @@ void sort_nodes(int field, int descending)
 
 Input sort(void)
 {
-    int field, direction;
+    int field, direction, was_dirty;
     if (get_count() == 0) { printf("\n无记录，无可排序的职工。\n"); return (Input){0, 0, 0}; }
     printf("排序键：1 编号  2 姓名  3 部门  4 应发工资  5 实发工资  0 返回\n");
     field = ask_choice("请选择排序键：", 0, 5);
@@ -1077,10 +1101,13 @@ Input sort(void)
     printf("方向：1 升序  2 降序\n");
     direction = ask_choice("请选择方向：", 1, 2);
     if (direction < 0) return (Input){1, 0, 0};
+    was_dirty = dirty;
     sort_nodes(field, direction == 2);
+    dirty = 1;
     if (save_current() == 0) printf("已将排序后的链表顺序写入档案。\n");
     else {
         sort_nodes(field, direction != 2);
+        dirty = was_dirty;
         printf("排序未保存；顺序保持不变。\n");
     }
     return (Input){0, 0, 0};
@@ -1206,6 +1233,12 @@ Input report_print(void)
 #include <stdlib.h>
 #include <errno.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dirent.h>
+#endif
+
 int month_filename(int month, char *out, size_t size)
 {
     int y = month / 100;
@@ -1257,6 +1290,7 @@ int open_period(int month)
     tail = last;
     cur_month = month;
     count = get_count();
+    dirty = 0;
     return 0;
 }
 
@@ -1268,6 +1302,7 @@ int save_current(void)
         return 1;
     }
     if (save_month(file, head) == 0) {
+        dirty = 0;
         printf("已保存到 %s。\n", file);
         return 0;
     }
@@ -1284,6 +1319,7 @@ int signed_out_with_changes(void)
         head = tail = NULL;
         count = 0;
         cur_month = 0;
+        dirty = 0;
         return 1;
     }
     return 0;
@@ -1301,7 +1337,7 @@ static int create_period(void)
         printf("该月份已存在，可使用“打开历史月份”。\n");
         return 0;
     }
-    if (cur_month > 0 && cur_month != ym) {
+    if (dirty && cur_month > 0 && cur_month != ym) {
         ans = ask_choice("切换会放弃当前未保存的更改。(y=切换，n=取消，0=退出)：", 0, 1);
         if (ans == 0) return signed_out_with_changes();
         if (ans < 0) return 1;
@@ -1315,6 +1351,7 @@ static int create_period(void)
     if (cur_month != ym) free_list(head);
     head = tail = NULL;
     count = 0;
+    dirty = 0;
     if (cur_month == ym) {
         printf("可继续在当前档案中录入，或选择“保存本月”。\n");
         return 0;
@@ -1330,7 +1367,7 @@ static int open_history(void)
     int result;
     if (!ask_period("要打开的历史档案年月（YYYY MM，0 取消）：", &ym)) return 0;
     if (ym == 0) return 0;
-    if (cur_month > 0 && cur_month != ym) {
+    if (dirty && cur_month > 0 && cur_month != ym) {
         int ans = ask_choice("切换会放弃当前未保存的更改。(y=切换，n=取消，0=退出)：", 0, 1);
         if (ans == 0) return signed_out_with_changes();
         if (ans < 0) return 1;
@@ -1357,9 +1394,92 @@ static int open_history(void)
                 head = tail = NULL;
                 count = 0;
                 cur_month = ym;
+                dirty = 0;
                 printf("已新建并打开空档案 %s。\n", file);
             } else printf("无法新建该月份，当前状态不变。\n");
         }
+    }
+    return 0;
+}
+
+static int parse_archive_name(const char *name)
+{
+    char expected[64];
+    int i, ym = 0;
+    if (strlen(name) != 14) return 0;
+    if (strncmp(name, "sal_", 4) != 0 || strcmp(name + 10, ".dat") != 0) return 0;
+    for (i = 4; i < 10; ++i) {
+        if (name[i] < '0' || name[i] > '9') return 0;
+        ym = ym * 10 + (name[i] - '0');
+    }
+    if (!month_filename(ym, expected, sizeof expected)) return 0;
+    return strcmp(expected, name) == 0 ? ym : 0;
+}
+
+static void add_month(int *months, int *count, int limit, int ym)
+{
+    int i;
+    if (ym <= 0 || *count >= limit) return;
+    for (i = 0; i < *count; ++i) if (months[i] == ym) return;
+    months[(*count)++] = ym;
+}
+
+static int collect_months(int *months, int limit)
+{
+    int n = 0;
+    int i, j;
+#ifdef _WIN32
+    WIN32_FIND_DATAA data;
+    HANDLE handle;
+    handle = FindFirstFileA("sal_*.dat", &data);
+    if (handle == INVALID_HANDLE_VALUE) return 0;
+    do {
+        add_month(months, &n, limit, parse_archive_name(data.cFileName));
+    } while (FindNextFileA(handle, &data));
+    FindClose(handle);
+#else
+    DIR *dir;
+    struct dirent *entry;
+    dir = opendir(".");
+    if (dir == NULL) return 0;
+    while ((entry = readdir(dir)) != NULL)
+        add_month(months, &n, limit, parse_archive_name(entry->d_name));
+    closedir(dir);
+#endif
+    for (i = 1; i < n; ++i) {
+        int value = months[i];
+        j = i - 1;
+        while (j >= 0 && months[j] < value) {
+            months[j + 1] = months[j];
+            --j;
+        }
+        months[j + 1] = value;
+    }
+    return n;
+}
+
+int startup_select_period(void)
+{
+    int months[120];
+    int n, choice, i;
+    n = collect_months(months, 120);
+    if (n <= 0) return 0;
+    printf("\n检测到已有档案月份：\n");
+    for (i = 0; i < n; ++i)
+        printf(" %2d. %04d 年 %02d 月\n", i + 1, months[i] / 100, months[i] % 100);
+    printf("  0. 不打开\n");
+    choice = ask_choice("请选择要打开的月份：", 0, n);
+    if (choice < 0) return -1;
+    if (choice == 0) return 0;
+    if (open_period(months[choice - 1]) == 0) {
+        long active = 0, removed = 0;
+        Node *p;
+        for (p = head; p != NULL; p = p->next) {
+            if (p->deleted) ++removed;
+            else ++active;
+        }
+        printf("已打开 %04d 年 %02d 月，有效记录 %ld，逻辑删除记录 %ld。\n",
+               months[choice - 1] / 100, months[choice - 1] % 100, active, removed);
     }
     return 0;
 }
