@@ -124,6 +124,7 @@ int open_period(int month);
 int save_current(void);
 int signed_out_with_changes(void);
 int ensure_month_open(void);
+int choose_month(void);
 Node *find_effective(Node *first, long id);
 void print_record(const Node *p, int index);
 void print_record_head(void);
@@ -245,12 +246,18 @@ static Input employee_manage(void)
     for (;;) {
         int choice;
         Input result;
-        printf("\n--- 职工管理 ---\n"
-               " 1. 录入职工\n 2. 显示列表\n 3. 查询记录\n"
-               " 4. 修改记录\n 5. 删除记录\n 0. 返回\n");
-        choice = ask_choice("请选择：", 0, 5);
+        printf("\n--- 职工管理 ---");
+        if (cur_month > 0) printf("（当前 %04d%02d）", cur_month / 100, cur_month % 100);
+        printf("\n 1. 录入职工\n 2. 显示列表\n 3. 查询记录\n"
+               " 4. 修改记录\n 5. 删除记录\n 6. 打开或新建月份\n 0. 返回\n");
+        choice = ask_choice("请选择：", 0, 6);
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
+        if (choice == 6) {
+            if (choose_month()) return (Input){0, 0, 1};
+            menu_pause();
+            continue;
+        }
         switch (choice) {
         case 1: result = add_record(); break;
         case 2: result = display(); break;
@@ -1334,6 +1341,20 @@ int ensure_month_open(void)
     if (ym == 0) return 0;
     open_or_create_period(ym);
     return cur_month > 0;
+}
+
+int choose_month(void)
+{
+    int ym, ans;
+    if (!ask_period("要打开或新建的年月（YYYY MM，不存在则新建，0 取消）：", &ym)) return 0;
+    if (ym == 0) return 0;
+    if (dirty && cur_month > 0 && cur_month != ym) {
+        ans = ask_choice("切换会放弃当前未保存的更改。(y=切换，n=取消，0=退出)：", 0, 1);
+        if (ans == 0) return signed_out_with_changes();
+        if (ans <= 0) return 0;
+    }
+    open_or_create_period(ym);
+    return 0;
 }
 
 int save_current(void)
