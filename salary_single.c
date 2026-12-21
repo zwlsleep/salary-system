@@ -89,7 +89,7 @@ void set_list(void);
 int exist(long id);
 Node* remove_node(Node* p);
 Input warn_exit(void);
-void menu_pause(void);
+int menu_pause(void);
 void clrscr(void);
 int YesOrNo(void);
 void print_newline(void);
@@ -128,7 +128,7 @@ int choose_month(void);
 Node *find_effective(Node *first, long id);
 void print_record(const Node *p, int index);
 void print_record_head(void);
-void print_page(const Node *first, int show_deleted);
+int print_page(const Node *first, int show_deleted);
 void print_report(void);
 int print_reports(const char *filename, int summary);
 
@@ -257,7 +257,7 @@ static Input employee_manage(void)
             int st = choose_month();
             if (st == 1) return (Input){0, 0, 1};
             if (st < 0) continue;
-            menu_pause();
+            if (menu_pause()) return (Input){0, 1, 0};
             continue;
         }
         switch (choice) {
@@ -269,7 +269,7 @@ static Input employee_manage(void)
         }
         if (result.end_of_input || result.signed_out) return result;
         if (result.input_error) continue;
-        if (choice != 2 && choice != 3) menu_pause();
+        if (choice != 2 && choice != 3 && menu_pause()) return (Input){0, 1, 0};
     }
 }
 
@@ -661,12 +661,12 @@ void print_record_head(void)
     putchar('\n');
 }
 
-void print_page(const Node *first, int show_deleted)
+int print_page(const Node *first, int show_deleted)
 {
     const Node *p = first;
     int index = 0;
     int all = 0;
-    if (first == NULL) { printf("无记录。\n"); return; }
+    if (first == NULL) { printf("无记录。\n"); return 0; }
     while (p != NULL) {
         int count_rows = 0;
         print_record_head();
@@ -676,8 +676,9 @@ void print_page(const Node *first, int show_deleted)
         }
         if (count_rows == 0 && p == NULL) { if (all++ == 0) printf("无记录。\n"); break; }
         if (p == NULL || all) break;
-        menu_pause();
+        if (menu_pause()) return 1;
     }
+    return 0;
 }
 
 Input display(void)
@@ -687,8 +688,8 @@ Input display(void)
         int choice = ask_choice("1 有效记录  2 含已删除  0 返回：", 0, 2);
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 1, 0};
-        print_page(head, choice == 2);
-        menu_pause();
+        if (print_page(head, choice == 2)) return (Input){0, 1, 0};
+        if (menu_pause()) return (Input){0, 1, 0};
     }
 }
 
@@ -942,7 +943,7 @@ static Input query_records(void)
         }
         if (total == 0) {
             printf("无符合条件的记录。\n");
-            menu_pause();
+            if (menu_pause()) return (Input){0, 1, 0};
             continue;
         }
         printf("共找到 %d 条。\n", total);
@@ -954,7 +955,7 @@ static Input query_records(void)
             print_record(p, printed + 1);
             ++printed;
         }
-        menu_pause();
+        if (menu_pause()) return (Input){0, 1, 0};
     }
 }
 
@@ -1140,7 +1141,7 @@ Input help(void)
            "   保留现有项目的 VS2010 兼容目标时，还需为该编译器提供独立的兼容入口实现。\n"
            "8. 工资条文件是 UTF-8 纯文本，使用指定文件名覆盖输出；文本退格不用于菜单输入。\n"
            "测试：可在测试程序的 main 中重定向 stdin/stdout 或为清单设置 SALARY_TESTING。\n");
-    menu_pause();
+    if (menu_pause()) return (Input){0, 1, 0};
     return (Input){0, 0, 0};
 }
 
@@ -1245,14 +1246,14 @@ Input report_print(void)
         if (choice == 0) return (Input){0, 0, 0};
         if (choice == 1) {
             print_report();
-            menu_pause();
+            if (menu_pause()) return (Input){0, 0, 0};
             continue;
         }
         if (!ask_text("打印文件名（空串取消，文件将被覆盖）：", file, sizeof file, 0)) return (Input){1, 0, 0};
         if (file[0] == '\0') continue;
         if (print_reports(file, 0) == 0) printf("已写入 %s。\n", file);
         else printf("写入失败，请检查文件名与目录权限。\n");
-        menu_pause();
+        if (menu_pause()) return (Input){0, 0, 0};
     }
 }
 
@@ -1576,7 +1577,7 @@ Input month_manage(void)
         }
         if (result.end_of_input || result.signed_out) return result;
         if (result.input_error) continue;
-        if (choice != 3) menu_pause();
+        if (choice != 3 && menu_pause()) return (Input){0, 1, 0};
     }
 }
 
@@ -1854,12 +1855,17 @@ void print_money_column(double amount, size_t width)
     printf("%*s", (int)width, out);
 }
 
-void menu_pause(void)
+int menu_pause(void)
 {
-    int c;
-    printf("按回车继续...");
+    char *line = NULL;
+    size_t capacity = 0;
+    int back = 0;
+    printf("按回车继续（输入 0 返回）...");
     fflush(stdout);
-    while ((c = getchar()) != '\n' && c != EOF) {}
+    if (read_line(&line, &capacity) && line != NULL
+        && line[0] == '0' && line[1] == '\0') back = 1;
+    free(line);
+    return back;
 }
 
 void clrscr(void)
@@ -1970,13 +1976,13 @@ int read_node(FILE *in, Node **out)
 Input statistics(void)
 {
     if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 1, 0};
-    if (get_count() == 0) { printf("\n无记录，无法统计。\n"); menu_pause(); return (Input){0, 0, 0}; }
+    if (get_count() == 0) { printf("\n无记录，无法统计。\n"); if (menu_pause()) return (Input){0, 1, 0}; return (Input){0, 0, 0}; }
     for (;;) {
         int choice, active = 0;
         int buckets[5] = {0, 0, 0, 0, 0};
         long total = get_count();
         Node *p;
-        if (total == 0) { printf("\n无记录，无法统计。\n"); menu_pause(); return (Input){0, 0, 0}; }
+        if (total == 0) { printf("\n无记录，无法统计。\n"); if (menu_pause()) return (Input){0, 1, 0}; return (Input){0, 0, 0}; }
         printf("1 部门统计  2 应发分段  3 扣除合计  4 工资排序  0 返回\n");
         choice = ask_choice("请选择统计类型：", 0, 4);
         if (choice < 0) return (Input){1, 0, 0};
@@ -1985,11 +1991,11 @@ Input statistics(void)
             Input sorted = sort();
             if (sorted.end_of_input || sorted.signed_out) return sorted;
             if (sorted.input_error) continue;
-            menu_pause();
+            if (menu_pause()) return (Input){0, 1, 0};
             continue;
         }
         for (p = head; p != NULL; p = p->next) if (!p->deleted) ++active;
-        if (active == 0) { printf("没有有效的工资记录。\n"); menu_pause(); continue; }
+        if (active == 0) { printf("没有有效的工资记录。\n"); if (menu_pause()) return (Input){0, 1, 0}; continue; }
         if (choice == 1) {
             report_text_width("部门", 14, stdout);
             report_text_right("人数", 8, stdout);
@@ -2055,7 +2061,7 @@ Input statistics(void)
                 }
             }
         }
-        menu_pause();
+        if (menu_pause()) return (Input){0, 1, 0};
     }
 }
 
