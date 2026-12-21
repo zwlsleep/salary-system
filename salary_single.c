@@ -1150,6 +1150,12 @@ Input help(void)
 #include <string.h>
 #include <stdlib.h>
 
+static void compare_money_cell(int present, double value)
+{
+    if (present) printf("%13.2f", value);
+    else printf("%13s", "--");
+}
+
 /* 返回 0 已比较，-1 输入错误，1 无可比较记录或文件错误。 */
 Input month_compare(void)
 {
@@ -1200,9 +1206,16 @@ Input month_compare(void)
             b = find_effective(i == 0 ? other_head : head, a->emp_id);
             if (b == NULL) {
                 int m = i == 0 ? cur_month : other;
+                int is_early = i == 0 ? cur_month < other : other < cur_month;
                 printf("%06ld  ", a->emp_id);
                 report_text_width(a->name, 10, stdout);
-                printf(" 仅出现在 %04d%02d（应发 %.2f，实发 %.2f）\n", m / 100, m % 100, a->gross, a->net);
+                compare_money_cell(is_early, a->gross);
+                compare_money_cell(!is_early, a->gross);
+                compare_money_cell(0, 0.0);
+                compare_money_cell(is_early, a->net);
+                compare_money_cell(!is_early, a->net);
+                compare_money_cell(0, 0.0);
+                printf("  仅出现在 %04d%02d\n", m / 100, m % 100);
                 continue;
             }
             if (i == 1) continue;
