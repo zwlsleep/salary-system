@@ -1464,20 +1464,20 @@ Input month_manage(void)
         Input result;
         printf("\n--- 月度档案 ---");
         if (cur_month > 0) printf("（当前 %04d%02d）", cur_month / 100, cur_month % 100);
-        printf("\n 1. 保存本月   2. 跨月对比   3. 汇总报表 / 工资条\n"
+        printf("\n 1. 跨月对比   2. 汇总报表 / 工资条   3. 保存本月\n"
                " 0. 返回\n");
         choice = ask_choice("请选择：", 0, 3);
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
-        if (choice == 1) {
+        if (choice == 3) {
             if (cur_month <= 0 && !ensure_month_open()) continue;
             save_current();
             result = (Input){0, 0, 0};
         }
-        else if (choice == 2) result = month_compare();
+        else if (choice == 1) result = month_compare();
         else result = report_print();
         if (result.end_of_input || result.signed_out) return result;
-        if (choice != 3) menu_pause();
+        if (choice != 2) menu_pause();
     }
 }
 
