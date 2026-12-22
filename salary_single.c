@@ -42,6 +42,8 @@
 #define EMP_ID_MIN 100000
 #define EMP_ID_MAX 999999
 
+#define PAGE_SIZE 10
+
 struct salary_info {
     long emp_id;
     char name[NAME_SIZE];
@@ -143,38 +145,22 @@ int choose_month(void);
 Node *find_effective(Node *first, long id);
 void print_record(const Node *p, int index);
 void print_record_head(void);
+void print_record_foot(void);
+void print_single_record(const Node *p);
 int print_page(const Node *first, int show_deleted);
+int browse_records(Node **items, int total, const char *title);
 void print_report(void);
 int print_reports(const char *filename, int summary);
 
-static size_t report_text_columns(const char *s)
-{
-    size_t pos = 0, used = 0;
-    unsigned char c;
-    while (s[pos] != '\0') {
-        size_t len, columns;
-        c = (unsigned char)s[pos];
-        len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
-        columns = len <= 2 ? 1 : 2;
-        used += columns;
-        pos += len;
-    }
-    return used;
-}
-
-static void report_text_width(const char *s, size_t width, FILE *out)
-{
-    size_t used = report_text_columns(s);
-    fputs(s, out);
-    while (used++ < width) fputc(' ', out);
-}
-
-static void report_text_right(const char *s, size_t width, FILE *out)
-{
-    size_t used = report_text_columns(s);
-    while (used++ < width) fputc(' ', out);
-    fputs(s, out);
-}
+/* 统一界面框线与分页输入。 */
+void ui_title_box(FILE *out, const char *title, int width);
+void ui_box_header(FILE *out, const char *title, int width);
+void ui_box_row(FILE *out, const char *text, int width);
+void ui_box_end(FILE *out, int width);
+void ui_table_rule(FILE *out, const char *left, const char *middle,
+                   const char *right, const int *widths, int count);
+void ui_table_row(FILE *out, const char *cells[], const int *widths, int count);
+int ask_page_nav(void);
 
 /* ==================== 程序入口与 Windows 控制台编码配置 ==================== */
 
@@ -225,12 +211,19 @@ int main(void)
 
 void print_menu(void)
 {
-    printf("\n=== 企业员工薪资管理系统 ===");
-    if (cur_month > 0) printf(" %04d%02d", cur_month / 100, cur_month % 100);
-    print_newline();
-    printf(" 1. 月度档案   2. 职工管理\n"
-           " 3. 统计汇总   4. 帮助\n"
-           " 0. 退出\n");
+    char title[64];
+    if (cur_month > 0)
+        snprintf(title, sizeof title, "企业员工薪资管理系统（%04d%02d）",
+                 cur_month / 100, cur_month % 100);
+    else snprintf(title, sizeof title, "企业员工薪资管理系统");
+    printf("\n");
+    ui_box_header(stdout, title, 44);
+    ui_box_row(stdout, " 1. 月度档案", 44);
+    ui_box_row(stdout, " 2. 职工管理", 44);
+    ui_box_row(stdout, " 3. 统计汇总", 44);
+    ui_box_row(stdout, " 4. 帮助", 44);
+    ui_box_row(stdout, " 0. 退出", 44);
+    ui_box_end(stdout, 44);
     fflush(stdout);
 }
 
@@ -239,10 +232,21 @@ static Input employee_manage(void)
     for (;;) {
         int choice;
         Input result;
-        printf("\n--- 职工管理 ---");
-        if (cur_month > 0) printf("（当前 %04d%02d）", cur_month / 100, cur_month % 100);
-        printf("\n 1. 录入职工\n 2. 显示列表\n 3. 查询记录\n"
-               " 4. 修改记录\n 5. 删除记录\n 6. 打开或新建月份\n 0. 返回\n");
+        char title[64];
+        if (cur_month > 0)
+            snprintf(title, sizeof title, "职工管理（当前 %04d%02d）",
+                     cur_month / 100, cur_month % 100);
+        else snprintf(title, sizeof title, "职工管理");
+        printf("\n");
+        ui_box_header(stdout, title, 44);
+        ui_box_row(stdout, " 1. 录入职工", 44);
+        ui_box_row(stdout, " 2. 显示列表", 44);
+        ui_box_row(stdout, " 3. 查询记录", 44);
+        ui_box_row(stdout, " 4. 修改记录", 44);
+        ui_box_row(stdout, " 5. 删除记录", 44);
+        ui_box_row(stdout, " 6. 打开或新建月份", 44);
+        ui_box_row(stdout, " 0. 返回", 44);
+        ui_box_end(stdout, 44);
         choice = ask_choice("请选择：", 0, 6);
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
@@ -593,66 +597,108 @@ int valid_active(const Node *p)
 
 /* ==================== 职工列表显示与分页 ==================== */
 
-static void print_text_column(const char *text, size_t width)
+static const int record_widths[12] = { 4, 6, 10, 8, 8, 11, 10, 10, 10, 10, 11, 4 };
+static const char *record_heads[12] = {
+    "序号", "编号", "姓名", "部门", "职务", "应发",
+    "公积金", "养老", "医疗", "失业", "实发", "状态"
+};
+
+void print_record_head(void)
 {
-    report_text_width(text, width, stdout);
+    ui_table_rule(stdout, "┌", "┬", "┐", record_widths, 12);
+    ui_table_row(stdout, record_heads, record_widths, 12);
+    ui_table_rule(stdout, "├", "┼", "┤", record_widths, 12);
+}
+
+void print_record_foot(void)
+{
+    ui_table_rule(stdout, "└", "┴", "┘", record_widths, 12);
 }
 
 void print_record(const Node *p, int index)
 {
+    char buffers[12][32];
+    const char *cells[12];
+    int i;
     if (p == NULL) return;
-    printf("%4d  %06ld  ", index, p->emp_id);
-    print_text_column(p->name, 10);
-    print_text_column(p->dept, 10);
-    print_text_column(p->title, 10);
-    putchar(' ');
-    print_money_column(p->gross, 13);
-    print_money_column(p->house_fund, 13);
-    print_money_column(p->pension, 13);
-    print_money_column(p->medical, 13);
-    print_money_column(p->unemp, 13);
-    print_money_column(p->net, 13);
-    printf(" %s\n", p->deleted ? "已删" : "有效");
+    snprintf(buffers[0], sizeof buffers[0], "%d", index);
+    snprintf(buffers[1], sizeof buffers[1], "%06ld", p->emp_id);
+    snprintf(buffers[2], sizeof buffers[2], "%s", p->name);
+    snprintf(buffers[3], sizeof buffers[3], "%s", p->dept);
+    snprintf(buffers[4], sizeof buffers[4], "%s", p->title);
+    snprintf(buffers[5], sizeof buffers[5], "%.2f", p->gross);
+    snprintf(buffers[6], sizeof buffers[6], "%.2f", p->house_fund);
+    snprintf(buffers[7], sizeof buffers[7], "%.2f", p->pension);
+    snprintf(buffers[8], sizeof buffers[8], "%.2f", p->medical);
+    snprintf(buffers[9], sizeof buffers[9], "%.2f", p->unemp);
+    snprintf(buffers[10], sizeof buffers[10], "%.2f", p->net);
+    snprintf(buffers[11], sizeof buffers[11], "%s", p->deleted ? "已删" : "有效");
+    for (i = 0; i < 12; ++i) cells[i] = buffers[i];
+    ui_table_row(stdout, cells, record_widths, 12);
 }
 
-void print_record_head(void)
+void print_single_record(const Node *p)
 {
-    report_text_right("序号", 4, stdout);
-    printf("  ");
-    report_text_right("编号", 6, stdout);
-    printf("  ");
-    print_text_column("姓名", 10);
-    print_text_column("部门", 10);
-    print_text_column("职务", 10);
-    putchar(' ');
-    report_text_right("应发", 13, stdout);
-    report_text_right("公积金", 13, stdout);
-    report_text_right("养老", 13, stdout);
-    report_text_right("医疗", 13, stdout);
-    report_text_right("失业", 13, stdout);
-    report_text_right("实发", 13, stdout);
-    putchar(' ');
-    print_text_column("状态", 4);
-    putchar('\n');
+    if (p == NULL) return;
+    print_record_head();
+    print_record(p, 1);
+    print_record_foot();
+}
+
+int browse_records(Node **items, int total, const char *title)
+{
+    int page = 1;
+    int pages;
+    int i;
+    if (total <= 0) {
+        printf("无记录。\n");
+        return 0;
+    }
+    pages = (total + PAGE_SIZE - 1) / PAGE_SIZE;
+    for (;;) {
+        int start = (page - 1) * PAGE_SIZE;
+        int end = start + PAGE_SIZE;
+        if (end > total) end = total;
+        ui_title_box(stdout, title, 44);
+        printf("第 %d / %d 页，共 %d 条记录\n", page, pages, total);
+        print_record_head();
+        for (i = start; i < end; ++i) print_record(items[i], i + 1);
+        print_record_foot();
+        i = ask_page_nav();
+        if (i == 0) return 0;
+        if (i == 1) {
+            if (page < pages) ++page;
+            else printf("已是最后一页。\n");
+        } else {
+            if (page > 1) --page;
+            else printf("已是第一页。\n");
+        }
+    }
 }
 
 int print_page(const Node *first, int show_deleted)
 {
-    const Node *p = first;
-    int index = 0;
-    int all = 0;
-    if (first == NULL) { printf("无记录。\n"); return 0; }
-    while (p != NULL) {
-        int count_rows = 0;
-        print_record_head();
-        while (p != NULL && count_rows < 10) {
-            if (!p->deleted || show_deleted) { print_record(p, ++index); ++count_rows; }
-            p = p->next;
-        }
-        if (count_rows == 0 && p == NULL) { if (all++ == 0) printf("无记录。\n"); break; }
-        if (p == NULL || all) break;
-        if (menu_pause()) return 1;
+    const Node *p;
+    Node **items;
+    int total = 0;
+    int used = 0;
+    for (p = first; p != NULL; p = p->next) {
+        if (!p->deleted || show_deleted) ++total;
     }
+    if (total == 0) {
+        printf("无记录。\n");
+        return 0;
+    }
+    items = malloc((size_t)total * sizeof *items);
+    if (items == NULL) {
+        printf("内存不足，无法显示列表。\n");
+        return 0;
+    }
+    for (p = first; p != NULL; p = p->next) {
+        if (!p->deleted || show_deleted) items[used++] = (Node *)p;
+    }
+    browse_records(items, total, "职工记录列表");
+    free(items);
     return 0;
 }
 
@@ -660,11 +706,16 @@ Input display(void)
 {
     if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 1, 0};
     for (;;) {
-        int choice = ask_choice("1 有效记录  2 含已删除  0 返回：", 0, 2);
+        int choice;
+        ui_box_header(stdout, "显示列表", 44);
+        ui_box_row(stdout, " 1. 有效记录", 44);
+        ui_box_row(stdout, " 2. 含已删除", 44);
+        ui_box_row(stdout, " 0. 返回", 44);
+        ui_box_end(stdout, 44);
+        choice = ask_choice("请选择：", 0, 2);
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 1, 0};
-        if (print_page(head, choice == 2)) return (Input){0, 1, 0};
-        if (menu_pause()) return (Input){0, 1, 0};
+        print_page(head, choice == 2);
     }
 }
 
@@ -710,6 +761,8 @@ Input add_record(void)
     long id;
     Node *p;
     if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 1, 0};
+    printf("\n");
+    ui_title_box(stdout, "录入职工记录", 44);
     if (!ask_emp_id("六位职工编号（输入 0 返回）：", &id)) return (Input){1, 0, 0};
     if (id == 0) return (Input){0, 1, 0};
     if (exist(id)) { printf("编号已存在。\n"); return (Input){0, 0, 0}; }
@@ -721,7 +774,7 @@ Input add_record(void)
         return (Input){1, 0, 0};
     }
     calc_salary(p);
-    print_record(p, 1);
+    print_single_record(p);
     if (ask_yes_no("确认添加")) {
         if (commit_new(p)) return (Input){0, 0, 0};
     } else printf("已取消。\n");
@@ -738,13 +791,19 @@ Input del_record(void)
     int action;
     int was_dirty;
     if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 1, 0};
+    printf("\n");
+    ui_title_box(stdout, "删除职工记录", 44);
     if (!ask_emp_id("职工编号（0 返回）：", &id)) return (Input){1, 0, 0};
     if (id == 0) return (Input){0, 1, 0};
     p = find_by_id(head, id);
     if (p == NULL) { printf("未找到该编号。\n"); return (Input){0, 0, 0}; }
-    print_record(p, 1);
+    print_single_record(p);
     if (p->deleted) {
-        printf("1 恢复  2 永久删除  0 返回。\n");
+        ui_box_header(stdout, "已删除记录操作", 44);
+        ui_box_row(stdout, " 1. 恢复", 44);
+        ui_box_row(stdout, " 2. 永久删除", 44);
+        ui_box_row(stdout, " 0. 返回", 44);
+        ui_box_end(stdout, 44);
         action = ask_choice("请选择：", 0, 2);
         if (action < 0) return (Input){1, 0, 0};
         if (action == 0) return (Input){0, 1, 0};
@@ -863,9 +922,20 @@ static Input query_records(void)
         char query[32] = "";
         double low = 0.0, high = 100000000.0;
         Node *p;
-        int total = 0, printed = 0;
-        printf("1 编号  2 实发区间  3 应发区间  4 姓名  5 部门  6 职务  7 备注  0 返回\n");
-        chosen = ask_choice("查询方式（默认有效记录）：", 0, 7);
+        Node **items;
+        int total = 0, i;
+        printf("\n");
+        ui_box_header(stdout, "查询记录", 44);
+        ui_box_row(stdout, " 1. 编号", 44);
+        ui_box_row(stdout, " 2. 实发区间", 44);
+        ui_box_row(stdout, " 3. 应发区间", 44);
+        ui_box_row(stdout, " 4. 姓名", 44);
+        ui_box_row(stdout, " 5. 部门", 44);
+        ui_box_row(stdout, " 6. 职务", 44);
+        ui_box_row(stdout, " 7. 备注", 44);
+        ui_box_row(stdout, " 0. 返回", 44);
+        ui_box_end(stdout, 44);
+        chosen = ask_choice("查询方式（0 返回）：", 0, 7);
         if (chosen < 0) return (Input){1, 0, 0};
         if (chosen == 0) return (Input){0, 1, 0};
         if (head == NULL) {
@@ -907,16 +977,19 @@ static Input query_records(void)
             if (menu_pause()) return (Input){0, 1, 0};
             continue;
         }
-        printf("共找到 %d 条。\n", total);
-        for (p = head; p != NULL && printed < total; p = p->next) {
-            if (!(chosen == 1 ? (p->emp_id == wanted_id && !p->deleted)
-                : matches(p, field, query, low, high))) continue;
-            if (printed > 0 && printed % 10 == 0 && !ask_yes_no("继续显示下一批")) break;
-            if (printed % 10 == 0) print_record_head();
-            print_record(p, printed + 1);
-            ++printed;
+        items = malloc((size_t)total * sizeof *items);
+        if (items == NULL) {
+            printf("内存不足，无法显示查询结果。\n");
+            continue;
         }
-        if (menu_pause()) return (Input){0, 1, 0};
+        i = 0;
+        for (p = head; p != NULL; p = p->next) {
+            if (chosen == 1 ? (p->emp_id == wanted_id && !p->deleted)
+                : matches(p, field, query, low, high)) items[i++] = p;
+        }
+        printf("共找到 %d 条。\n\n", total);
+        browse_records(items, total, "查询结果");
+        free(items);
     }
 }
 
@@ -973,11 +1046,13 @@ Input modify(void)
     Node copy;
     long id;
     if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 1, 0};
+    printf("\n");
+    ui_title_box(stdout, "修改职工记录", 44);
     if (!ask_emp_id("六位职工编号（0 返回）：", &id)) return (Input){1, 0, 0};
     if (id == 0) return (Input){0, 1, 0};
     p = find_effective(head, id);
     if (p == NULL) { printf("未找到该编号的有效记录。\n"); return (Input){0, 0, 0}; }
-    print_record(p, 1);
+    print_single_record(p);
     copy = *p;
     copy.prev = copy.next = NULL;
     if (!edit_text("姓名：", copy.name, sizeof copy.name)
@@ -989,7 +1064,7 @@ Input modify(void)
         || !edit_money("奖金：", &copy.bonus)
         || !edit_text("备注：", copy.remark, sizeof copy.remark)) return (Input){1, 0, 0};
     calc_salary(&copy);
-    print_record(&copy, 1);
+    print_single_record(&copy);
     if (ask_yes_no("确认保存修改")) {
         Node *prev = p->prev, *next = p->next, *held = p;
         Node original = *p;
@@ -1056,11 +1131,22 @@ Input sort(void)
 {
     int field, direction, was_dirty;
     if (get_count() == 0) { printf("\n无记录，无可排序的职工。\n"); return (Input){0, 0, 0}; }
-    printf("排序键：1 编号  2 姓名  3 部门  4 应发工资  5 实发工资  0 返回\n");
+    printf("\n");
+    ui_box_header(stdout, "工资排序", 44);
+    ui_box_row(stdout, " 1. 编号", 44);
+    ui_box_row(stdout, " 2. 姓名", 44);
+    ui_box_row(stdout, " 3. 部门", 44);
+    ui_box_row(stdout, " 4. 应发工资", 44);
+    ui_box_row(stdout, " 5. 实发工资", 44);
+    ui_box_row(stdout, " 0. 返回", 44);
+    ui_box_end(stdout, 44);
     field = ask_choice("请选择排序键：", 0, 5);
     if (field < 0) return (Input){1, 0, 0};
     if (field == 0) return (Input){0, 1, 0};
-    printf("方向：1 升序  2 降序\n");
+    ui_box_header(stdout, "排序方向", 44);
+    ui_box_row(stdout, " 1. 升序", 44);
+    ui_box_row(stdout, " 2. 降序", 44);
+    ui_box_end(stdout, 44);
     direction = ask_choice("请选择方向：", 1, 2);
     if (direction < 0) return (Input){1, 0, 0};
     was_dirty = dirty;
@@ -1079,33 +1165,38 @@ Input sort(void)
 
 Input help(void)
 {
-    printf("\n=== 使用说明 ===\n"
-           "1. 先打开或新建月份；档案名 sal_YYYYMM.dat。未保存的修改在切换或退出时会提示是否放弃。\n"
-           "2. 输入使用回车确认，填姓名/部门/职务、原始工资及备注，金额非负；编号为六位数字。\n"
-           "3. 列表默认隐藏逻辑删除，可切换显示；查询支持编号、文本及应发/实发区间。\n"
-           "4. 修改确认后重算并写盘；删除区分可恢复标记和永久摘除；排序会改变并保存显示顺序。\n"
-           "5. 统计只含有效记录。养老8%%、医疗2%%、失业0.5%%、公积金12%%均按基本工资取两位小数；\n"
-           "   个税以当月应发扣除五险一金及5000起征点按月累进计算；不处理历史个税汇缴。\n"
-           "6. 新建时保存空文件，旧档案金额不自动改用新规则。历史记录对比不计单向新增人数。\n"
-           "7. 编译：在本目录执行 make，运行 ./salary；其他支持 C11 及浮点库的来源链接。\n"
-           "   保留现有项目的 VS2010 兼容目标时，还需为该编译器提供独立的兼容入口实现。\n"
-           "8. 工资条文件是 UTF-8 纯文本，使用指定文件名覆盖输出；文本退格不用于菜单输入。\n"
-           "测试：可在测试程序的 main 中重定向 stdin/stdout 或为清单设置 SALARY_TESTING。\n");
+    printf("\n");
+    ui_box_header(stdout, "使用说明", 78);
+    ui_box_row(stdout, "1. 先打开或新建月份，档案名 sal_YYYYMM.dat；切换或退出时提示未保存修改。", 78);
+    ui_box_row(stdout, "2. 编号为六位数字，金额非负；录入和修改确认后自动重算并保存。", 78);
+    ui_box_row(stdout, "3. 列表与查询结果每页显示 10 条：n-下一页，p-上一页，q-返回。", 78);
+    ui_box_row(stdout, "4. 删除分逻辑删除与永久删除；逻辑删除记录可在“删除记录”中恢复。", 78);
+    ui_box_row(stdout, "5. 统计只含有效记录。养老8%、医疗2%、失业0.5%、公积金12%", 78);
+    ui_box_row(stdout, "   均按基本工资取两位小数；个税按应发扣除五险一金及 5000 起征点累进。", 78);
+    ui_box_row(stdout, "6. 部门统计、应发分段、扣除合计和工资排序结果均保存在当月档案中。", 78);
+    ui_box_row(stdout, "7. 汇总报表和工资条可输出到指定 UTF-8 文本文件，同名文件会被覆盖。", 78);
+    ui_box_row(stdout, "8. 编译：在本目录执行 make，运行 ./salary；需要 C11 编译器与浮点库。", 78);
+    ui_box_end(stdout, 78);
     if (menu_pause()) return (Input){0, 1, 0};
     return (Input){0, 0, 0};
 }
 
 /* ==================== 跨月对比、汇总报表与工资条 ==================== */
 
-static void compare_money_cell(int present, double value)
+static void format_money_cell(char *out, size_t size, int present, double value)
 {
-    if (present) printf("%13.2f", value);
-    else printf("%13s", "--");
+    if (present) snprintf(out, size, "%.2f", value);
+    else snprintf(out, size, "--");
 }
 
 /* 返回 0 已比较，-1 输入错误，1 无可比较记录或文件错误。 */
 Input month_compare(void)
 {
+    static const int widths[9] = { 6, 10, 12, 12, 12, 12, 12, 12, 12 };
+    static const char *heads[9] = {
+        "编号", "姓名", "应发(早)", "应发(晚)", "应发差",
+        "实发(早)", "实发(晚)", "实发差", "说明"
+    };
     int other;
     char file[64];
     Node *a, *b, *other_head = NULL, *other_tail = NULL;
@@ -1131,51 +1222,55 @@ Input month_compare(void)
             return (Input){0, 0, 0};
         }
     }
-    printf("本月 %04d%02d 对比历史 %04d%02d，差=本月-历史；%s先显示的月份。\n", cur_month / 100, cur_month % 100,
-           other / 100, other % 100, cur_month < other ? "历史" : "本月");
-    {
-        report_text_width("编号", 6, stdout);
-        printf("  ");
-        report_text_width("姓名", 10, stdout);
-        putchar(' ');
-        report_text_right("应发(早)", 13, stdout);
-        report_text_right("应发(晚)", 13, stdout);
-        report_text_right("应发差", 13, stdout);
-        report_text_right("实发(早)", 13, stdout);
-        report_text_right("实发(晚)", 13, stdout);
-        report_text_right("实发差", 13, stdout);
-        putchar('\n');
-    }
+    printf("\n");
+    ui_title_box(stdout, "跨月对比", 44);
+    printf("本月 %04d%02d 对比历史 %04d%02d（差值按本月减历史计算；%s先显示的月份在左）。\n",
+           cur_month / 100, cur_month % 100, other / 100, other % 100,
+           cur_month < other ? "历史" : "本月");
+    ui_table_rule(stdout, "┌", "┬", "┐", widths, 9);
+    ui_table_row(stdout, heads, widths, 9);
+    ui_table_rule(stdout, "├", "┼", "┤", widths, 9);
     for (i = 0; i < 2; ++i) {
         scan = i == 0 ? head : other_head;
         for (a = scan; a != NULL; a = a->next) {
+            char buffers[9][32];
+            const char *cells[9];
+            int j;
             if (a->deleted) continue;
             b = find_effective(i == 0 ? other_head : head, a->emp_id);
             if (b == NULL) {
                 int m = i == 0 ? cur_month : other;
                 int is_early = i == 0 ? cur_month < other : other < cur_month;
-                printf("%06ld  ", a->emp_id);
-                report_text_width(a->name, 10, stdout);
-                compare_money_cell(is_early, a->gross);
-                compare_money_cell(!is_early, a->gross);
-                compare_money_cell(0, 0.0);
-                compare_money_cell(is_early, a->net);
-                compare_money_cell(!is_early, a->net);
-                compare_money_cell(0, 0.0);
-                printf("  仅出现在 %04d%02d\n", m / 100, m % 100);
+                snprintf(buffers[0], sizeof buffers[0], "%06ld", a->emp_id);
+                snprintf(buffers[1], sizeof buffers[1], "%s", a->name);
+                format_money_cell(buffers[2], sizeof buffers[2], is_early, a->gross);
+                format_money_cell(buffers[3], sizeof buffers[3], !is_early, a->gross);
+                format_money_cell(buffers[4], sizeof buffers[4], 0, 0.0);
+                format_money_cell(buffers[5], sizeof buffers[5], is_early, a->net);
+                format_money_cell(buffers[6], sizeof buffers[6], !is_early, a->net);
+                format_money_cell(buffers[7], sizeof buffers[7], 0, 0.0);
+                snprintf(buffers[8], sizeof buffers[8], "仅在 %04d%02d", m / 100, m % 100);
+                for (j = 0; j < 9; ++j) cells[j] = buffers[j];
+                ui_table_row(stdout, cells, widths, 9);
                 continue;
             }
             if (i == 1) continue;
             early = cur_month < other ? a : b;
             late = cur_month < other ? b : a;
-            printf("%06ld  ", a->emp_id);
-            report_text_width(a->name, 10, stdout);
-            putchar(' ');
-            printf("%13.2f%13.2f%13.2f%13.2f%13.2f%13.2f\n",
-                   early->gross, late->gross, late->gross - early->gross,
-                   early->net, late->net, late->net - early->net);
+            snprintf(buffers[0], sizeof buffers[0], "%06ld", a->emp_id);
+            snprintf(buffers[1], sizeof buffers[1], "%s", a->name);
+            snprintf(buffers[2], sizeof buffers[2], "%.2f", early->gross);
+            snprintf(buffers[3], sizeof buffers[3], "%.2f", late->gross);
+            snprintf(buffers[4], sizeof buffers[4], "%.2f", late->gross - early->gross);
+            snprintf(buffers[5], sizeof buffers[5], "%.2f", early->net);
+            snprintf(buffers[6], sizeof buffers[6], "%.2f", late->net);
+            snprintf(buffers[7], sizeof buffers[7], "%.2f", late->net - early->net);
+            snprintf(buffers[8], sizeof buffers[8], "%s", "");
+            for (j = 0; j < 9; ++j) cells[j] = buffers[j];
+            ui_table_row(stdout, cells, widths, 9);
         }
     }
+    ui_table_rule(stdout, "└", "┴", "┘", widths, 9);
     free_list(other_head);
     return (Input){0, 0, 0};
 }
@@ -1186,7 +1281,12 @@ Input report_print(void)
     if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 1, 0};
     for (;;) {
         int choice;
-        printf("1 汇总报表（当前屏显示）  2 工资条写文件  0 返回\n");
+        printf("\n");
+        ui_box_header(stdout, "汇总报表 / 工资条", 44);
+        ui_box_row(stdout, " 1. 汇总报表（当前屏显示）", 44);
+        ui_box_row(stdout, " 2. 工资条写文件", 44);
+        ui_box_row(stdout, " 0. 返回", 44);
+        ui_box_end(stdout, 44);
         choice = ask_choice("请选择：", 0, 2);
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
@@ -1382,14 +1482,21 @@ static int read_history_month(void)
 {
     int months[120];
     int n, choice, i, ym;
+    char line[128];
     n = collect_months(months, 120);
     if (n <= 0) return -1;
     printf("\n检测到已有档案月份：\n");
-    for (i = 0; i < n; ++i)
-        printf(" %2d. %04d 年 %02d 月\n", i + 1, months[i] / 100, months[i] % 100);
-    if (cur_month > 0) printf("  0. 保留当前月份\n");
-    else printf("  0. 不读取\n");
-    printf(" %2d. 读取其他年月（若不存在则新建月份）\n", n + 1);
+    ui_box_header(stdout, "选择月份", 52);
+    for (i = 0; i < n; ++i) {
+        snprintf(line, sizeof line, " %2d. %04d 年 %02d 月", i + 1,
+                 months[i] / 100, months[i] % 100);
+        ui_box_row(stdout, line, 52);
+    }
+    if (cur_month > 0) ui_box_row(stdout, "  0. 保留当前月份", 52);
+    else ui_box_row(stdout, "  0. 不读取", 52);
+    snprintf(line, sizeof line, " %2d. 读取其他年月（若不存在则新建月份）", n + 1);
+    ui_box_row(stdout, line, 52);
+    ui_box_end(stdout, 52);
     choice = ask_choice("请选择要读取的月份：", 0, n + 1);
     if (choice < 0) return -2;
     if (choice == 0) return -1;
@@ -1403,29 +1510,38 @@ static int read_history_month(void)
 
 static void list_all_months(void)
 {
+    static const int widths[6] = { 8, 8, 8, 14, 14, 14 };
+    static const char *heads[6] = {
+        "月份", "有效人数", "已删记录", "应发合计", "扣除合计", "实发合计"
+    };
     int months[120];
     int n = collect_months(months, 120);
     int i;
     if (n <= 0) { printf("\n暂无任何月份档案。\n"); return; }
-    printf("\n所有月份数据：\n");
-    report_text_width("月份", 10, stdout);
-    report_text_right("有效人数", 10, stdout);
-    report_text_right("已删记录", 10, stdout);
-    report_text_right("应发合计", 14, stdout);
-    report_text_right("扣除合计", 14, stdout);
-    report_text_right("实发合计", 14, stdout);
-    putchar('\n');
+    printf("\n");
+    ui_title_box(stdout, "所有月份数据", 44);
+    ui_table_rule(stdout, "┌", "┬", "┐", widths, 6);
+    ui_table_row(stdout, heads, widths, 6);
+    ui_table_rule(stdout, "├", "┼", "┤", widths, 6);
     for (i = 0; i < n; ++i) {
         char file[64];
-        char col[6][32];
+        char buffers[6][32];
+        const char *cells[6];
         Node *mhead = NULL, *mtail = NULL, *p;
         long active = 0, deleted = 0;
         double gross = 0.0, deduct = 0.0, net = 0.0;
-        snprintf(col[0], sizeof col[0], "%04d-%02d", months[i] / 100, months[i] % 100);
-        report_text_width(col[0], 10, stdout);
+        int j;
+        snprintf(buffers[0], sizeof buffers[0], "%04d-%02d",
+                 months[i] / 100, months[i] % 100);
         if (!month_filename(months[i], file, sizeof file)
             || load_month(file, &mhead, &mtail) != 0) {
-            printf("读取失败\n");
+            snprintf(buffers[1], sizeof buffers[1], "读取失败");
+            snprintf(buffers[2], sizeof buffers[2], "--");
+            snprintf(buffers[3], sizeof buffers[3], "--");
+            snprintf(buffers[4], sizeof buffers[4], "--");
+            snprintf(buffers[5], sizeof buffers[5], "--");
+            for (j = 0; j < 6; ++j) cells[j] = buffers[j];
+            ui_table_row(stdout, cells, widths, 6);
             free_list(mhead);
             continue;
         }
@@ -1436,19 +1552,16 @@ static void list_all_months(void)
             deduct += p->total_deduct;
             net += p->net;
         }
-        snprintf(col[1], sizeof col[1], "%ld", active);
-        snprintf(col[2], sizeof col[2], "%ld", deleted);
-        snprintf(col[3], sizeof col[3], "%.2f", gross);
-        snprintf(col[4], sizeof col[4], "%.2f", deduct);
-        snprintf(col[5], sizeof col[5], "%.2f", net);
-        report_text_right(col[1], 10, stdout);
-        report_text_right(col[2], 10, stdout);
-        report_text_right(col[3], 14, stdout);
-        report_text_right(col[4], 14, stdout);
-        report_text_right(col[5], 14, stdout);
-        putchar('\n');
+        snprintf(buffers[1], sizeof buffers[1], "%ld", active);
+        snprintf(buffers[2], sizeof buffers[2], "%ld", deleted);
+        snprintf(buffers[3], sizeof buffers[3], "%.2f", gross);
+        snprintf(buffers[4], sizeof buffers[4], "%.2f", deduct);
+        snprintf(buffers[5], sizeof buffers[5], "%.2f", net);
+        for (j = 0; j < 6; ++j) cells[j] = buffers[j];
+        ui_table_row(stdout, cells, widths, 6);
         free_list(mhead);
     }
+    ui_table_rule(stdout, "└", "┴", "┘", widths, 6);
 }
 
 int save_current(void)
@@ -1490,11 +1603,19 @@ Input month_manage(void)
     for (;;) {
         int choice;
         Input result;
-        printf("\n--- 月度档案 ---");
-        if (cur_month > 0) printf("（当前 %04d%02d）", cur_month / 100, cur_month % 100);
-        printf("\n 1. 列出所有月份数据\n"
-               " 2. 跨月对比   3. 汇总报表 / 工资条   4. 保存本月\n"
-               " 0. 返回\n");
+        char title[64];
+        if (cur_month > 0)
+            snprintf(title, sizeof title, "月度档案（当前 %04d%02d）",
+                     cur_month / 100, cur_month % 100);
+        else snprintf(title, sizeof title, "月度档案");
+        printf("\n");
+        ui_box_header(stdout, title, 44);
+        ui_box_row(stdout, " 1. 列出所有月份数据", 44);
+        ui_box_row(stdout, " 2. 跨月对比", 44);
+        ui_box_row(stdout, " 3. 汇总报表 / 工资条", 44);
+        ui_box_row(stdout, " 4. 保存本月", 44);
+        ui_box_row(stdout, " 0. 返回", 44);
+        ui_box_end(stdout, 44);
         choice = ask_choice("请选择：", 0, 4);
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
@@ -1520,6 +1641,151 @@ Input month_manage(void)
 void print_newline(void)
 {
     printf("\n");
+}
+
+static size_t ui_char_columns(const unsigned char *p, size_t len)
+{
+    (void)p;
+    return len <= 2 ? 1 : 2;
+}
+
+static size_t ui_columns(const char *text)
+{
+    const unsigned char *p = (const unsigned char *)text;
+    size_t used = 0;
+    while (*p != '\0') {
+        size_t len = *p < 0x80 ? 1 : (*p & 0xE0) == 0xC0 ? 2 :
+                     (*p & 0xF0) == 0xE0 ? 3 : 4;
+        used += ui_char_columns(p, len);
+        p += len;
+    }
+    return used;
+}
+
+static void ui_repeat(FILE *out, const char *piece, int count)
+{
+    int i;
+    for (i = 0; i < count; ++i) fputs(piece, out);
+}
+
+static void ui_text_cell(FILE *out, const char *text, int width)
+{
+    const unsigned char *p = (const unsigned char *)text;
+    size_t used = 0;
+    while (*p != '\0' && used < (size_t)width) {
+        size_t len = *p < 0x80 ? 1 : (*p & 0xE0) == 0xC0 ? 2 :
+                     (*p & 0xF0) == 0xE0 ? 3 : 4;
+        size_t avail = strlen((const char *)p);
+        size_t cols;
+        if (len > avail) len = avail;
+        cols = ui_char_columns(p, len);
+        if (used + cols > (size_t)width) break;
+        fwrite(p, 1, len, out);
+        p += len;
+        used += cols;
+    }
+    while (used < (size_t)width) {
+        fputc(' ', out);
+        ++used;
+    }
+}
+
+static void ui_box_title_row(FILE *out, const char *title, int width)
+{
+    size_t cols = ui_columns(title);
+    int left = cols < (size_t)width ? (int)(((size_t)width - cols) / 2) : 0;
+    fputs("│", out);
+    ui_repeat(out, " ", left);
+    if (cols <= (size_t)width) fputs(title, out);
+    else ui_text_cell(out, title, width);
+    if (cols <= (size_t)width) ui_repeat(out, " ", width - left - (int)cols);
+    fputs("│\n", out);
+}
+
+void ui_title_box(FILE *out, const char *title, int width)
+{
+    fputs("┌", out);
+    ui_repeat(out, "─", width);
+    fputs("┐\n", out);
+    ui_box_title_row(out, title, width);
+    fputs("└", out);
+    ui_repeat(out, "─", width);
+    fputs("┘\n", out);
+}
+
+void ui_box_header(FILE *out, const char *title, int width)
+{
+    fputs("┌", out);
+    ui_repeat(out, "─", width);
+    fputs("┐\n", out);
+    ui_box_title_row(out, title, width);
+    fputs("├", out);
+    ui_repeat(out, "─", width);
+    fputs("┤\n", out);
+}
+
+void ui_box_row(FILE *out, const char *text, int width)
+{
+    fputs("│ ", out);
+    ui_text_cell(out, text, width - 2);
+    fputs(" │\n", out);
+}
+
+void ui_box_end(FILE *out, int width)
+{
+    fputs("└", out);
+    ui_repeat(out, "─", width);
+    fputs("┘\n", out);
+}
+
+void ui_table_rule(FILE *out, const char *left, const char *middle,
+                   const char *right, const int *widths, int count)
+{
+    int i;
+    fputs(left, out);
+    for (i = 0; i < count; ++i) {
+        ui_repeat(out, "─", widths[i] + 1);
+        fputs(i + 1 == count ? right : middle, out);
+    }
+    fputc('\n', out);
+}
+
+void ui_table_row(FILE *out, const char *cells[], const int *widths, int count)
+{
+    int i;
+    fputs("│", out);
+    for (i = 0; i < count; ++i) {
+        fputc(' ', out);
+        ui_text_cell(out, cells[i] == NULL ? "" : cells[i], widths[i]);
+        fputs("│", out);
+    }
+    fputc('\n', out);
+}
+
+int ask_page_nav(void)
+{
+    char *line = NULL;
+    size_t capacity = 0;
+    for (;;) {
+        printf("操作：n-下一页  p-上一页  q-返回：");
+        fflush(stdout);
+        if (!read_line(&line, &capacity)) { free(line); return 0; }
+        if (line == NULL) return 0;
+        if (line[0] == '\0'
+            || (line[1] == '\0' && (line[0] == 'q' || line[0] == 'Q' || line[0] == '0'))) {
+            free(line);
+            return 0;
+        }
+        if (line[1] == '\0' && (line[0] == 'n' || line[0] == 'N')) {
+            free(line);
+            return 1;
+        }
+        if (line[1] == '\0' && (line[0] == 'p' || line[0] == 'P')) {
+            free(line);
+            return 2;
+        }
+        printf("请输入 n、p 或 q。\n");
+    }
 }
 
 Input warn_exit(void)
@@ -1900,7 +2166,14 @@ Input statistics(void)
         long total = get_count();
         Node *p;
         if (total == 0) { printf("\n无记录，无法统计。\n"); if (menu_pause()) return (Input){0, 1, 0}; return (Input){0, 0, 0}; }
-        printf("1 部门统计  2 应发分段  3 扣除合计  4 工资排序  0 返回\n");
+        printf("\n");
+        ui_box_header(stdout, "统计汇总", 44);
+        ui_box_row(stdout, " 1. 部门统计", 44);
+        ui_box_row(stdout, " 2. 应发分段", 44);
+        ui_box_row(stdout, " 3. 扣除合计", 44);
+        ui_box_row(stdout, " 4. 工资排序", 44);
+        ui_box_row(stdout, " 0. 返回", 44);
+        ui_box_end(stdout, 44);
         choice = ask_choice("请选择统计类型：", 0, 4);
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
@@ -1914,15 +2187,19 @@ Input statistics(void)
         for (p = head; p != NULL; p = p->next) if (!p->deleted) ++active;
         if (active == 0) { printf("没有有效的工资记录。\n"); if (menu_pause()) return (Input){0, 1, 0}; continue; }
         if (choice == 1) {
-            report_text_width("部门", 14, stdout);
-            report_text_right("人数", 8, stdout);
-            report_text_right("平均应发", 14, stdout);
-            report_text_right("平均实发", 14, stdout);
-            putchar('\n');
+            static const int widths[4] = { 14, 6, 14, 14 };
+            static const char *heads[4] = { "部门", "人数", "平均应发", "平均实发" };
+            ui_title_box(stdout, "部门统计", 44);
+            ui_table_rule(stdout, "┌", "┬", "┐", widths, 4);
+            ui_table_row(stdout, heads, widths, 4);
+            ui_table_rule(stdout, "├", "┼", "┤", widths, 4);
             for (p = head; p != NULL; p = p->next) {
                 Node *q;
                 int n = 0, seen = 0;
                 double sum_gross = 0.0, sum_net = 0.0;
+                char buffers[4][32];
+                const char *cells[4];
+                int j;
                 if (p->deleted) continue;
                 for (q = head; q != p; q = q->next) if (!q->deleted && strcmp(q->dept, p->dept) == 0) seen = 1;
                 if (seen) continue;
@@ -1932,10 +2209,19 @@ Input statistics(void)
                     sum_gross += q->gross;
                     sum_net += q->net;
                 }
-                report_text_width(p->dept, 14, stdout);
-                printf("%8d%14.2f%14.2f\n", n, sum_gross / n, sum_net / n);
+                snprintf(buffers[0], sizeof buffers[0], "%s", p->dept);
+                snprintf(buffers[1], sizeof buffers[1], "%d", n);
+                snprintf(buffers[2], sizeof buffers[2], "%.2f", sum_gross / n);
+                snprintf(buffers[3], sizeof buffers[3], "%.2f", sum_net / n);
+                for (j = 0; j < 4; ++j) cells[j] = buffers[j];
+                ui_table_row(stdout, cells, widths, 4);
             }
+            ui_table_rule(stdout, "└", "┴", "┘", widths, 4);
         } else if (choice == 2) {
+            static const int widths[3] = { 24, 8, 12 };
+            static const char *heads[3] = { "区间", "人数", "占比" };
+            static const char *label[5] = { ">=10000", "[8000,10000)", "[6000,8000)", "[4000,6000)", "[0,4000)" };
+            int i;
             for (p = head; p != NULL; p = p->next) {
                 if (p->deleted) continue;
                 if (p->gross >= 10000.0) ++buckets[0];
@@ -1944,39 +2230,47 @@ Input statistics(void)
                 else if (p->gross >= 4000.0) ++buckets[3];
                 else ++buckets[4];
             }
-            {
-                static const char *label[5] = { ">=10000", "[8000,10000)", "[6000,8000)", "[4000,6000)", "[0,4000)" };
-                int i;
-                report_text_width("区间", 24, stdout);
-                report_text_right("人数", 8, stdout);
-                report_text_right("占比", 12, stdout);
-                putchar('\n');
-                for (i = 0; i < 5; ++i) {
-                    char pct[32];
-                    printf("%-24s%8d", label[i], buckets[i]);
-                    snprintf(pct, sizeof pct, "%.2f%%", 100.0 * buckets[i] / active);
-                    report_text_right(pct, 12, stdout);
-                    putchar('\n');
-                }
+            ui_title_box(stdout, "应发分段统计", 44);
+            ui_table_rule(stdout, "┌", "┬", "┐", widths, 3);
+            ui_table_row(stdout, heads, widths, 3);
+            ui_table_rule(stdout, "├", "┼", "┤", widths, 3);
+            for (i = 0; i < 5; ++i) {
+                char buffers[3][32];
+                const char *cells[3];
+                snprintf(buffers[0], sizeof buffers[0], "%s", label[i]);
+                snprintf(buffers[1], sizeof buffers[1], "%d", buckets[i]);
+                snprintf(buffers[2], sizeof buffers[2], "%.2f%%", 100.0 * buckets[i] / active);
+                cells[0] = buffers[0];
+                cells[1] = buffers[1];
+                cells[2] = buffers[2];
+                ui_table_row(stdout, cells, widths, 3);
             }
+            ui_table_rule(stdout, "└", "┴", "┘", widths, 3);
         } else {
-            {
-                double sum[7] = {0, 0, 0, 0, 0, 0, 0};
-                static const char *label[7] = { "应发", "个税", "公积金", "养老", "医疗", "失业", "总扣除" };
-                int i;
-                for (p = head; p != NULL; p = p->next) {
-                    if (p->deleted) continue;
-                    sum[0] += p->gross; sum[1] += p->tax; sum[2] += p->house_fund; sum[3] += p->pension;
-                    sum[4] += p->medical; sum[5] += p->unemp; sum[6] += p->total_deduct;
-                }
-                report_text_width("项目", 12, stdout);
-                report_text_right("合计（有效记录）", 18, stdout);
-                putchar('\n');
-                for (i = 0; i < 7; ++i) {
-                    report_text_width(label[i], 12, stdout);
-                    printf("%18.2f\n", sum[i]);
-                }
+            static const int widths[2] = { 12, 18 };
+            static const char *heads[2] = { "项目", "合计（有效记录）" };
+            static const char *label[7] = { "应发", "个税", "公积金", "养老", "医疗", "失业", "总扣除" };
+            double sum[7] = {0, 0, 0, 0, 0, 0, 0};
+            int i;
+            for (p = head; p != NULL; p = p->next) {
+                if (p->deleted) continue;
+                sum[0] += p->gross; sum[1] += p->tax; sum[2] += p->house_fund; sum[3] += p->pension;
+                sum[4] += p->medical; sum[5] += p->unemp; sum[6] += p->total_deduct;
             }
+            ui_title_box(stdout, "扣除合计统计", 44);
+            ui_table_rule(stdout, "┌", "┬", "┐", widths, 2);
+            ui_table_row(stdout, heads, widths, 2);
+            ui_table_rule(stdout, "├", "┼", "┤", widths, 2);
+            for (i = 0; i < 7; ++i) {
+                char buffers[2][32];
+                const char *cells[2];
+                snprintf(buffers[0], sizeof buffers[0], "%s", label[i]);
+                snprintf(buffers[1], sizeof buffers[1], "%.2f", sum[i]);
+                cells[0] = buffers[0];
+                cells[1] = buffers[1];
+                ui_table_row(stdout, cells, widths, 2);
+            }
+            ui_table_rule(stdout, "└", "┴", "┘", widths, 2);
         }
         if (menu_pause()) return (Input){0, 1, 0};
     }
@@ -1986,6 +2280,11 @@ Input statistics(void)
 
 static void view_report(FILE *out, int summary)
 {
+    static const int widths[11] = { 6, 10, 8, 11, 10, 10, 10, 10, 11, 11, 11 };
+    static const char *heads[11] = {
+        "编号", "姓名", "部门", "应发", "公积金", "养老",
+        "医疗", "失业", "个税", "扣除", "实发"
+    };
     Node *p;
     int active = 0;
     double gross = 0, deductions = 0, net = 0, tax = 0;
@@ -1997,42 +2296,58 @@ static void view_report(FILE *out, int summary)
         net += p->net;
         tax += p->tax;
     }
+    ui_title_box(out, summary ? "汇总报表" : "工资条", 44);
     fprintf(out, "月份：%04d-%02d  有效人数：%d\n", cur_month / 100, cur_month % 100, active);
     if (active == 0) { fprintf(out, "没有有效的工资记录。\n"); return; }
     if (summary) {
         fprintf(out, "应发合计 %.2f  扣除合计 %.2f  实发合计 %.2f  个税合计 %.2f\n", gross, deductions, net, tax);
-        report_text_width("编号", 6, out);
-        fputs("  ", out);
-        report_text_width("姓名", 10, out);
-        report_text_width("部门", 10, out);
-        report_text_right("应发", 12, out);
-        report_text_right("公积金", 12, out);
-        report_text_right("养老", 12, out);
-        report_text_right("医疗", 12, out);
-        report_text_right("失业", 12, out);
-        report_text_right("个税", 12, out);
-        report_text_right("扣除", 12, out);
-        report_text_right("实发", 12, out);
-        fputc('\n', out);
+        ui_table_rule(out, "┌", "┬", "┐", widths, 11);
+        ui_table_row(out, heads, widths, 11);
+        ui_table_rule(out, "├", "┼", "┤", widths, 11);
         for (p = head; p != NULL; p = p->next) {
+            char buffers[11][32];
+            const char *cells[11];
+            int j;
             if (p->deleted || !valid_active(p)) continue;
-            fprintf(out, "%06ld  ", p->emp_id);
-            report_text_width(p->name, 10, out);
-            report_text_width(p->dept, 10, out);
-            fprintf(out, "%12.2f%12.2f%12.2f%12.2f%12.2f%12.2f%12.2f%12.2f\n",
-                    p->gross, p->house_fund, p->pension, p->medical, p->unemp,
-                    p->tax, p->total_deduct, p->net);
+            snprintf(buffers[0], sizeof buffers[0], "%06ld", p->emp_id);
+            snprintf(buffers[1], sizeof buffers[1], "%s", p->name);
+            snprintf(buffers[2], sizeof buffers[2], "%s", p->dept);
+            snprintf(buffers[3], sizeof buffers[3], "%.2f", p->gross);
+            snprintf(buffers[4], sizeof buffers[4], "%.2f", p->house_fund);
+            snprintf(buffers[5], sizeof buffers[5], "%.2f", p->pension);
+            snprintf(buffers[6], sizeof buffers[6], "%.2f", p->medical);
+            snprintf(buffers[7], sizeof buffers[7], "%.2f", p->unemp);
+            snprintf(buffers[8], sizeof buffers[8], "%.2f", p->tax);
+            snprintf(buffers[9], sizeof buffers[9], "%.2f", p->total_deduct);
+            snprintf(buffers[10], sizeof buffers[10], "%.2f", p->net);
+            for (j = 0; j < 11; ++j) cells[j] = buffers[j];
+            ui_table_row(out, cells, widths, 11);
         }
+        ui_table_rule(out, "└", "┴", "┘", widths, 11);
     } else {
         for (p = head; p != NULL; p = p->next) {
+            char title[64];
+            char line[256];
             if (p->deleted || !valid_active(p)) continue;
-            fprintf(out, "\n------ 工资条 %04d%02d ------\n编号 %06ld  姓名 %s  部门 %s  职务 %s\n"
-                    "基本 %.2f，岗位津贴 %.2f，其他补贴 %.2f，奖金 %.2f，应发 %.2f\n"
-                    "公积金 %.2f，养老 %.2f，医疗 %.2f，失业 %.2f，个税 %.2f，扣除合计 %.2f，实发 %.2f\n备注 %s\n",
-                    cur_month / 100, cur_month % 100, p->emp_id, p->name, p->dept, p->title,
-                    p->base_pay, p->post_allow, p->other_allow, p->bonus, p->gross,
-                    p->house_fund, p->pension, p->medical, p->unemp, p->tax, p->total_deduct, p->net,
-                    p->remark[0] ? p->remark : "无");
+            snprintf(title, sizeof title, "工资条 %04d%02d #%06ld",
+                     cur_month / 100, cur_month % 100, p->emp_id);
+            ui_box_header(out, title, 78);
+            snprintf(line, sizeof line, "编号 %06ld  姓名 %s  部门 %s  职务 %s",
+                     p->emp_id, p->name, p->dept, p->title);
+            ui_box_row(out, line, 78);
+            snprintf(line, sizeof line, "基本工资 %.2f  岗位津贴 %.2f  其他补贴 %.2f  奖金 %.2f",
+                     p->base_pay, p->post_allow, p->other_allow, p->bonus);
+            ui_box_row(out, line, 78);
+            snprintf(line, sizeof line, "应发 %.2f  公积金 %.2f  养老 %.2f  医疗 %.2f",
+                     p->gross, p->house_fund, p->pension, p->medical);
+            ui_box_row(out, line, 78);
+            snprintf(line, sizeof line, "失业 %.2f  个税 %.2f  扣除合计 %.2f  实发 %.2f",
+                     p->unemp, p->tax, p->total_deduct, p->net);
+            ui_box_row(out, line, 78);
+            snprintf(line, sizeof line, "备注 %s", p->remark[0] ? p->remark : "无");
+            ui_box_row(out, line, 78);
+            ui_box_end(out, 78);
+            fputc('\n', out);
         }
     }
 }
@@ -2069,3 +2384,4 @@ int print_reports(const char *filename, int summary)
     if (!ok) remove(temporary);
     return ok ? 0 : 1;
 }
+
