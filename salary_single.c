@@ -161,6 +161,8 @@ void ui_table_rule(FILE *out, const char *left, const char *middle,
                    const char *right, const int *widths, int count);
 void ui_table_row(FILE *out, const char *cells[], const int *widths, int count);
 int ask_page_nav(void);
+int ui_browse_rows(const char *title, const char *subtitle, const char *heads[],
+                   const int *widths, int cols, const char *cells[], int row_count);
 
 /* ==================== 程序入口与 Windows 控制台编码配置 ==================== */
 
@@ -1199,9 +1201,13 @@ Input month_compare(void)
     };
     int other;
     char file[64];
+    char info[192];
     Node *a, *b, *other_head = NULL, *other_tail = NULL;
-    Node *scan, *early, *late;
-    int i, rc;
+    Node *scan, *early, *late, *p;
+    int i, j, rc;
+    int max_rows = 0, row_count = 0;
+    char (*row_data)[9][32];
+    const char **cells;
     if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 1, 0};
     if (!ask_period("对比历史年月（YYYY MM，不存在则新建，0 取消）：", &other)) return (Input){1, 0, 0};
     if (other == 0) return (Input){0, 1, 0};
@@ -1222,56 +1228,64 @@ Input month_compare(void)
             return (Input){0, 0, 0};
         }
     }
-    printf("\n");
-    ui_title_box(stdout, "跨月对比", 44);
-    printf("本月 %04d%02d 对比历史 %04d%02d（差值按本月减历史计算；%s先显示的月份在左）。\n",
-           cur_month / 100, cur_month % 100, other / 100, other % 100,
-           cur_month < other ? "历史" : "本月");
-    ui_table_rule(stdout, "┌", "┬", "┐", widths, 9);
-    ui_table_row(stdout, heads, widths, 9);
-    ui_table_rule(stdout, "├", "┼", "┤", widths, 9);
+    for (p = head; p != NULL; p = p->next) if (!p->deleted) ++max_rows;
+    for (p = other_head; p != NULL; p = p->next) if (!p->deleted) ++max_rows;
+    if (max_rows < 1) max_rows = 1;
+    row_data = malloc((size_t)max_rows * sizeof *row_data);
+    cells = malloc((size_t)max_rows * 9 * sizeof *cells);
+    if (row_data == NULL || cells == NULL) {
+        printf("内存不足，无法生成对比结果。\n");
+        free(row_data);
+        free(cells);
+        free_list(other_head);
+        return (Input){0, 0, 0};
+    }
     for (i = 0; i < 2; ++i) {
         scan = i == 0 ? head : other_head;
         for (a = scan; a != NULL; a = a->next) {
-            char buffers[9][32];
-            const char *cells[9];
-            int j;
             if (a->deleted) continue;
             b = find_effective(i == 0 ? other_head : head, a->emp_id);
             if (b == NULL) {
                 int m = i == 0 ? cur_month : other;
                 int is_early = i == 0 ? cur_month < other : other < cur_month;
-                snprintf(buffers[0], sizeof buffers[0], "%06ld", a->emp_id);
-                snprintf(buffers[1], sizeof buffers[1], "%s", a->name);
-                format_money_cell(buffers[2], sizeof buffers[2], is_early, a->gross);
-                format_money_cell(buffers[3], sizeof buffers[3], !is_early, a->gross);
-                format_money_cell(buffers[4], sizeof buffers[4], 0, 0.0);
-                format_money_cell(buffers[5], sizeof buffers[5], is_early, a->net);
-                format_money_cell(buffers[6], sizeof buffers[6], !is_early, a->net);
-                format_money_cell(buffers[7], sizeof buffers[7], 0, 0.0);
-                snprintf(buffers[8], sizeof buffers[8], "仅在 %04d%02d", m / 100, m % 100);
-                for (j = 0; j < 9; ++j) cells[j] = buffers[j];
-                ui_table_row(stdout, cells, widths, 9);
+                snprintf(row_data[row_count][0], sizeof row_data[row_count][0], "%06ld", a->emp_id);
+                snprintf(row_data[row_count][1], sizeof row_data[row_count][1], "%s", a->name);
+                format_money_cell(row_data[row_count][2], sizeof row_data[row_count][2], is_early, a->gross);
+                format_money_cell(row_data[row_count][3], sizeof row_data[row_count][3], !is_early, a->gross);
+                format_money_cell(row_data[row_count][4], sizeof row_data[row_count][4], 0, 0.0);
+                format_money_cell(row_data[row_count][5], sizeof row_data[row_count][5], is_early, a->net);
+                format_money_cell(row_data[row_count][6], sizeof row_data[row_count][6], !is_early, a->net);
+                format_money_cell(row_data[row_count][7], sizeof row_data[row_count][7], 0, 0.0);
+                snprintf(row_data[row_count][8], sizeof row_data[row_count][8], "仅在 %04d%02d", m / 100, m % 100);
+                for (j = 0; j < 9; ++j) cells[row_count * 9 + j] = row_data[row_count][j];
+                ++row_count;
                 continue;
             }
             if (i == 1) continue;
             early = cur_month < other ? a : b;
             late = cur_month < other ? b : a;
-            snprintf(buffers[0], sizeof buffers[0], "%06ld", a->emp_id);
-            snprintf(buffers[1], sizeof buffers[1], "%s", a->name);
-            snprintf(buffers[2], sizeof buffers[2], "%.2f", early->gross);
-            snprintf(buffers[3], sizeof buffers[3], "%.2f", late->gross);
-            snprintf(buffers[4], sizeof buffers[4], "%.2f", late->gross - early->gross);
-            snprintf(buffers[5], sizeof buffers[5], "%.2f", early->net);
-            snprintf(buffers[6], sizeof buffers[6], "%.2f", late->net);
-            snprintf(buffers[7], sizeof buffers[7], "%.2f", late->net - early->net);
-            snprintf(buffers[8], sizeof buffers[8], "%s", "");
-            for (j = 0; j < 9; ++j) cells[j] = buffers[j];
-            ui_table_row(stdout, cells, widths, 9);
+            snprintf(row_data[row_count][0], sizeof row_data[row_count][0], "%06ld", a->emp_id);
+            snprintf(row_data[row_count][1], sizeof row_data[row_count][1], "%s", a->name);
+            snprintf(row_data[row_count][2], sizeof row_data[row_count][2], "%.2f", early->gross);
+            snprintf(row_data[row_count][3], sizeof row_data[row_count][3], "%.2f", late->gross);
+            snprintf(row_data[row_count][4], sizeof row_data[row_count][4], "%.2f", late->gross - early->gross);
+            snprintf(row_data[row_count][5], sizeof row_data[row_count][5], "%.2f", early->net);
+            snprintf(row_data[row_count][6], sizeof row_data[row_count][6], "%.2f", late->net);
+            snprintf(row_data[row_count][7], sizeof row_data[row_count][7], "%.2f", late->net - early->net);
+            snprintf(row_data[row_count][8], sizeof row_data[row_count][8], "%s", "");
+            for (j = 0; j < 9; ++j) cells[row_count * 9 + j] = row_data[row_count][j];
+            ++row_count;
         }
     }
-    ui_table_rule(stdout, "└", "┴", "┘", widths, 9);
     free_list(other_head);
+    snprintf(info, sizeof info,
+             "本月 %04d%02d 对比历史 %04d%02d（差值按本月减历史计算；%s先显示的月份在左）。",
+             cur_month / 100, cur_month % 100, other / 100, other % 100,
+             cur_month < other ? "历史" : "本月");
+    printf("\n");
+    ui_browse_rows("跨月对比", info, heads, widths, 9, cells, row_count);
+    free(cells);
+    free(row_data);
     return (Input){0, 0, 0};
 }
 
@@ -1292,7 +1306,6 @@ Input report_print(void)
         if (choice == 0) return (Input){0, 0, 0};
         if (choice == 1) {
             print_report();
-            if (menu_pause()) return (Input){0, 0, 0};
             continue;
         }
         if (!ask_text("打印文件名（空串取消，文件将被覆盖）：", file, sizeof file, 0)) return (Input){1, 0, 0};
@@ -1304,6 +1317,10 @@ Input report_print(void)
 }
 
 /* ==================== 月度档案、历史月份读取与月份数据汇总 ==================== */
+
+#ifdef _WIN32
+#else
+#endif
 
 int month_filename(int month, char *out, size_t size)
 {
@@ -1516,32 +1533,33 @@ static void list_all_months(void)
     };
     int months[120];
     int n = collect_months(months, 120);
-    int i;
+    int i, j;
+    char (*row_data)[6][32];
+    const char **cells;
     if (n <= 0) { printf("\n暂无任何月份档案。\n"); return; }
-    printf("\n");
-    ui_title_box(stdout, "所有月份数据", 44);
-    ui_table_rule(stdout, "┌", "┬", "┐", widths, 6);
-    ui_table_row(stdout, heads, widths, 6);
-    ui_table_rule(stdout, "├", "┼", "┤", widths, 6);
+    row_data = malloc((size_t)n * sizeof *row_data);
+    cells = malloc((size_t)n * 6 * sizeof *cells);
+    if (row_data == NULL || cells == NULL) {
+        printf("内存不足，无法汇总月份数据。\n");
+        free(row_data);
+        free(cells);
+        return;
+    }
     for (i = 0; i < n; ++i) {
         char file[64];
-        char buffers[6][32];
-        const char *cells[6];
         Node *mhead = NULL, *mtail = NULL, *p;
         long active = 0, deleted = 0;
         double gross = 0.0, deduct = 0.0, net = 0.0;
-        int j;
-        snprintf(buffers[0], sizeof buffers[0], "%04d-%02d",
+        snprintf(row_data[i][0], sizeof row_data[i][0], "%04d-%02d",
                  months[i] / 100, months[i] % 100);
         if (!month_filename(months[i], file, sizeof file)
             || load_month(file, &mhead, &mtail) != 0) {
-            snprintf(buffers[1], sizeof buffers[1], "读取失败");
-            snprintf(buffers[2], sizeof buffers[2], "--");
-            snprintf(buffers[3], sizeof buffers[3], "--");
-            snprintf(buffers[4], sizeof buffers[4], "--");
-            snprintf(buffers[5], sizeof buffers[5], "--");
-            for (j = 0; j < 6; ++j) cells[j] = buffers[j];
-            ui_table_row(stdout, cells, widths, 6);
+            snprintf(row_data[i][1], sizeof row_data[i][1], "读取失败");
+            snprintf(row_data[i][2], sizeof row_data[i][2], "--");
+            snprintf(row_data[i][3], sizeof row_data[i][3], "--");
+            snprintf(row_data[i][4], sizeof row_data[i][4], "--");
+            snprintf(row_data[i][5], sizeof row_data[i][5], "--");
+            for (j = 0; j < 6; ++j) cells[i * 6 + j] = row_data[i][j];
             free_list(mhead);
             continue;
         }
@@ -1552,16 +1570,17 @@ static void list_all_months(void)
             deduct += p->total_deduct;
             net += p->net;
         }
-        snprintf(buffers[1], sizeof buffers[1], "%ld", active);
-        snprintf(buffers[2], sizeof buffers[2], "%ld", deleted);
-        snprintf(buffers[3], sizeof buffers[3], "%.2f", gross);
-        snprintf(buffers[4], sizeof buffers[4], "%.2f", deduct);
-        snprintf(buffers[5], sizeof buffers[5], "%.2f", net);
-        for (j = 0; j < 6; ++j) cells[j] = buffers[j];
-        ui_table_row(stdout, cells, widths, 6);
+        snprintf(row_data[i][1], sizeof row_data[i][1], "%ld", active);
+        snprintf(row_data[i][2], sizeof row_data[i][2], "%ld", deleted);
+        snprintf(row_data[i][3], sizeof row_data[i][3], "%.2f", gross);
+        snprintf(row_data[i][4], sizeof row_data[i][4], "%.2f", deduct);
+        snprintf(row_data[i][5], sizeof row_data[i][5], "%.2f", net);
+        for (j = 0; j < 6; ++j) cells[i * 6 + j] = row_data[i][j];
         free_list(mhead);
     }
-    ui_table_rule(stdout, "└", "┴", "┘", widths, 6);
+    ui_browse_rows("所有月份数据", NULL, heads, widths, 6, cells, n);
+    free(cells);
+    free(row_data);
 }
 
 int save_current(void)
@@ -1632,11 +1651,17 @@ Input month_manage(void)
         }
         if (result.end_of_input || result.signed_out) return result;
         if (result.input_error) continue;
-        if (choice != 3 && menu_pause()) return (Input){0, 1, 0};
+        if (choice == 4 && menu_pause()) return (Input){0, 1, 0};
     }
 }
 
 /* ==================== 控制台输入校验与金额格式化 ==================== */
+
+#ifndef SALARY_TESTING
+#ifdef _WIN32
+#else
+#endif
+#endif
 
 void print_newline(void)
 {
@@ -1760,6 +1785,44 @@ void ui_table_row(FILE *out, const char *cells[], const int *widths, int count)
         fputs("│", out);
     }
     fputc('\n', out);
+}
+
+int ui_browse_rows(const char *title, const char *subtitle, const char *heads[],
+                   const int *widths, int cols, const char *cells[], int row_count)
+{
+    int page = 1;
+    int pages;
+    int i;
+    if (row_count <= 0) {
+        ui_title_box(stdout, title, 44);
+        if (subtitle != NULL && subtitle[0] != '\0') printf("%s\n", subtitle);
+        printf("无记录。\n");
+        return 0;
+    }
+    pages = (row_count + PAGE_SIZE - 1) / PAGE_SIZE;
+    for (;;) {
+        int start = (page - 1) * PAGE_SIZE;
+        int end = start + PAGE_SIZE;
+        if (end > row_count) end = row_count;
+        ui_title_box(stdout, title, 44);
+        if (subtitle != NULL && subtitle[0] != '\0') printf("%s\n", subtitle);
+        printf("第 %d / %d 页，共 %d 条记录\n", page, pages, row_count);
+        ui_table_rule(stdout, "┌", "┬", "┐", widths, cols);
+        ui_table_row(stdout, heads, widths, cols);
+        ui_table_rule(stdout, "├", "┼", "┤", widths, cols);
+        for (i = start; i < end; ++i)
+            ui_table_row(stdout, cells + (size_t)i * (size_t)cols, widths, cols);
+        ui_table_rule(stdout, "└", "┴", "┘", widths, cols);
+        i = ask_page_nav();
+        if (i == 0) return 0;
+        if (i == 1) {
+            if (page < pages) ++page;
+            else printf("已是最后一页。\n");
+        } else {
+            if (page > 1) --page;
+            else printf("已是第一页。\n");
+        }
+    }
 }
 
 int ask_page_nav(void)
@@ -2189,17 +2252,21 @@ Input statistics(void)
         if (choice == 1) {
             static const int widths[4] = { 14, 6, 14, 14 };
             static const char *heads[4] = { "部门", "人数", "平均应发", "平均实发" };
-            ui_title_box(stdout, "部门统计", 44);
-            ui_table_rule(stdout, "┌", "┬", "┐", widths, 4);
-            ui_table_row(stdout, heads, widths, 4);
-            ui_table_rule(stdout, "├", "┼", "┤", widths, 4);
+            int row_count = 0;
+            char (*row_data)[4][32];
+            const char **cells;
+            row_data = malloc((size_t)active * sizeof *row_data);
+            cells = malloc((size_t)active * 4 * sizeof *cells);
+            if (row_data == NULL || cells == NULL) {
+                printf("内存不足，无法生成部门统计。\n");
+                free(row_data);
+                free(cells);
+                continue;
+            }
             for (p = head; p != NULL; p = p->next) {
                 Node *q;
-                int n = 0, seen = 0;
+                int n = 0, seen = 0, j;
                 double sum_gross = 0.0, sum_net = 0.0;
-                char buffers[4][32];
-                const char *cells[4];
-                int j;
                 if (p->deleted) continue;
                 for (q = head; q != p; q = q->next) if (!q->deleted && strcmp(q->dept, p->dept) == 0) seen = 1;
                 if (seen) continue;
@@ -2209,14 +2276,17 @@ Input statistics(void)
                     sum_gross += q->gross;
                     sum_net += q->net;
                 }
-                snprintf(buffers[0], sizeof buffers[0], "%s", p->dept);
-                snprintf(buffers[1], sizeof buffers[1], "%d", n);
-                snprintf(buffers[2], sizeof buffers[2], "%.2f", sum_gross / n);
-                snprintf(buffers[3], sizeof buffers[3], "%.2f", sum_net / n);
-                for (j = 0; j < 4; ++j) cells[j] = buffers[j];
-                ui_table_row(stdout, cells, widths, 4);
+                snprintf(row_data[row_count][0], sizeof row_data[row_count][0], "%s", p->dept);
+                snprintf(row_data[row_count][1], sizeof row_data[row_count][1], "%d", n);
+                snprintf(row_data[row_count][2], sizeof row_data[row_count][2], "%.2f", sum_gross / n);
+                snprintf(row_data[row_count][3], sizeof row_data[row_count][3], "%.2f", sum_net / n);
+                for (j = 0; j < 4; ++j) cells[row_count * 4 + j] = row_data[row_count][j];
+                ++row_count;
             }
-            ui_table_rule(stdout, "└", "┴", "┘", widths, 4);
+            printf("\n");
+            ui_browse_rows("部门统计", NULL, heads, widths, 4, cells, row_count);
+            free(cells);
+            free(row_data);
         } else if (choice == 2) {
             static const int widths[3] = { 24, 8, 12 };
             static const char *heads[3] = { "区间", "人数", "占比" };
@@ -2272,7 +2342,7 @@ Input statistics(void)
             }
             ui_table_rule(stdout, "└", "┴", "┘", widths, 2);
         }
-        if (menu_pause()) return (Input){0, 1, 0};
+        if (choice != 1 && menu_pause()) return (Input){0, 1, 0};
     }
 }
 
@@ -2354,7 +2424,63 @@ static void view_report(FILE *out, int summary)
 
 void print_report(void)
 {
-    view_report(stdout, 1);
+    static const int widths[11] = { 6, 10, 8, 11, 10, 10, 10, 10, 11, 11, 11 };
+    static const char *heads[11] = {
+        "编号", "姓名", "部门", "应发", "公积金", "养老",
+        "医疗", "失业", "个税", "扣除", "实发"
+    };
+    Node *p;
+    int active = 0, row_count = 0, j;
+    double gross = 0, deductions = 0, net = 0, tax = 0;
+    char subtitle[256];
+    char (*row_data)[11][32];
+    const char **cells;
+    for (p = head; p != NULL; p = p->next) {
+        if (p->deleted) continue;
+        ++active;
+        gross += p->gross;
+        deductions += p->total_deduct;
+        net += p->net;
+        tax += p->tax;
+    }
+    if (active == 0) {
+        printf("\n");
+        ui_title_box(stdout, "汇总报表", 44);
+        printf("月份：%04d-%02d  有效人数：0\n", cur_month / 100, cur_month % 100);
+        printf("没有有效的工资记录。\n");
+        return;
+    }
+    row_data = malloc((size_t)active * sizeof *row_data);
+    cells = malloc((size_t)active * 11 * sizeof *cells);
+    if (row_data == NULL || cells == NULL) {
+        printf("内存不足，无法生成汇总报表。\n");
+        free(row_data);
+        free(cells);
+        return;
+    }
+    for (p = head; p != NULL; p = p->next) {
+        if (p->deleted || !valid_active(p)) continue;
+        snprintf(row_data[row_count][0], sizeof row_data[row_count][0], "%06ld", p->emp_id);
+        snprintf(row_data[row_count][1], sizeof row_data[row_count][1], "%s", p->name);
+        snprintf(row_data[row_count][2], sizeof row_data[row_count][2], "%s", p->dept);
+        snprintf(row_data[row_count][3], sizeof row_data[row_count][3], "%.2f", p->gross);
+        snprintf(row_data[row_count][4], sizeof row_data[row_count][4], "%.2f", p->house_fund);
+        snprintf(row_data[row_count][5], sizeof row_data[row_count][5], "%.2f", p->pension);
+        snprintf(row_data[row_count][6], sizeof row_data[row_count][6], "%.2f", p->medical);
+        snprintf(row_data[row_count][7], sizeof row_data[row_count][7], "%.2f", p->unemp);
+        snprintf(row_data[row_count][8], sizeof row_data[row_count][8], "%.2f", p->tax);
+        snprintf(row_data[row_count][9], sizeof row_data[row_count][9], "%.2f", p->total_deduct);
+        snprintf(row_data[row_count][10], sizeof row_data[row_count][10], "%.2f", p->net);
+        for (j = 0; j < 11; ++j) cells[row_count * 11 + j] = row_data[row_count][j];
+        ++row_count;
+    }
+    snprintf(subtitle, sizeof subtitle,
+             "月份：%04d-%02d  有效人数：%d\n应发合计 %.2f  扣除合计 %.2f  实发合计 %.2f  个税合计 %.2f",
+             cur_month / 100, cur_month % 100, active, gross, deductions, net, tax);
+    printf("\n");
+    ui_browse_rows("汇总报表", subtitle, heads, widths, 11, cells, row_count);
+    free(cells);
+    free(row_data);
 }
 
 int print_reports(const char *filename, int summary)
@@ -2384,4 +2510,3 @@ int print_reports(const char *filename, int summary)
     if (!ok) remove(temporary);
     return ok ? 0 : 1;
 }
-
