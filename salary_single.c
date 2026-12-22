@@ -106,6 +106,7 @@ void set_list(void);
 int exist(long id);
 Node* remove_node(Node* p);
 Input warn_exit(void);
+void menu_pause(void);
 void clrscr(void);
 int YesOrNo(void);
 void print_newline(void);
@@ -255,6 +256,7 @@ static Input employee_manage(void)
             int st = choose_month();
             if (st == 1) return (Input){0, 0, 1};
             if (st < 0) continue;
+            menu_pause();
             continue;
         }
         switch (choice) {
@@ -266,6 +268,7 @@ static Input employee_manage(void)
         }
         if (result.end_of_input || result.signed_out) return result;
         if (result.input_error) continue;
+        if (choice != 2 && choice != 3) menu_pause();
     }
 }
 
@@ -973,6 +976,7 @@ static Input query_records(void)
         }
         if (total == 0) {
             printf("无符合条件的记录。\n");
+            menu_pause();
             continue;
         }
         items = malloc((size_t)total * sizeof *items);
@@ -1175,6 +1179,7 @@ Input help(void)
     ui_box_row(stdout, "7. 汇总报表和工资条可输出到指定 UTF-8 文本文件，同名文件会被覆盖。", 78);
     ui_box_row(stdout, "8. 编译：在本目录执行 make，运行 ./salary；需要 C11 编译器与浮点库。", 78);
     ui_box_end(stdout, 78);
+    menu_pause();
     return (Input){0, 0, 0};
 }
 
@@ -1307,6 +1312,7 @@ Input report_print(void)
         if (file[0] == '\0') continue;
         if (print_reports(file, 0) == 0) printf("已写入 %s。\n", file);
         else printf("写入失败，请检查文件名与目录权限。\n");
+        menu_pause();
     }
 }
 
@@ -1645,6 +1651,7 @@ Input month_manage(void)
         }
         if (result.end_of_input || result.signed_out) return result;
         if (result.input_error) continue;
+        if (choice == 4) menu_pause();
     }
 }
 
@@ -2097,6 +2104,16 @@ void print_money_column(double amount, size_t width)
     printf("%*s", (int)width, out);
 }
 
+void menu_pause(void)
+{
+    char *line = NULL;
+    size_t capacity = 0;
+    printf("按回车继续...");
+    fflush(stdout);
+    (void)read_line(&line, &capacity);
+    free(line);
+}
+
 void clrscr(void)
 {
 #ifndef SALARY_TESTING
@@ -2202,13 +2219,13 @@ int read_node(FILE *in, Node **out)
 Input statistics(void)
 {
     if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 1, 0};
-    if (get_count() == 0) { printf("\n无记录，无法统计。\n"); return (Input){0, 0, 0}; }
+    if (get_count() == 0) { printf("\n无记录，无法统计。\n"); menu_pause(); return (Input){0, 0, 0}; }
     for (;;) {
         int choice, active = 0;
         int buckets[5] = {0, 0, 0, 0, 0};
         long total = get_count();
         Node *p;
-        if (total == 0) { printf("\n无记录，无法统计。\n"); return (Input){0, 0, 0}; }
+        if (total == 0) { printf("\n无记录，无法统计。\n"); menu_pause(); return (Input){0, 0, 0}; }
         printf("\n");
         ui_box_header(stdout, "统计汇总", 44);
         ui_box_row(stdout, " 1. 部门统计", 44);
@@ -2224,10 +2241,11 @@ Input statistics(void)
             Input sorted = sort();
             if (sorted.end_of_input || sorted.signed_out) return sorted;
             if (sorted.input_error) continue;
+            menu_pause();
             continue;
         }
         for (p = head; p != NULL; p = p->next) if (!p->deleted) ++active;
-        if (active == 0) { printf("没有有效的工资记录。\n"); continue; }
+        if (active == 0) { printf("没有有效的工资记录。\n"); menu_pause(); continue; }
         if (choice == 1) {
             static const int widths[4] = { 14, 6, 14, 14 };
             static const char *heads[4] = { "部门", "人数", "平均应发", "平均实发" };
@@ -2321,6 +2339,7 @@ Input statistics(void)
             }
             ui_table_rule(stdout, "└", "┴", "┘", widths, 2);
         }
+        if (choice != 1) menu_pause();
     }
 }
 
