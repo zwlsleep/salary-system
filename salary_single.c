@@ -38,6 +38,16 @@
 #define HOUSE_FUND_RATE 0.12
 #define TAX_THRESHOLD 5000.0
 
+/* 各险种缴费基数上下限（元）；按当地政策调整后生效。 */
+#define PENSION_BASE_MIN 0.0
+#define PENSION_BASE_MAX 100000000.0
+#define MEDICAL_BASE_MIN 0.0
+#define MEDICAL_BASE_MAX 100000000.0
+#define UNEMP_BASE_MIN 0.0
+#define UNEMP_BASE_MAX 100000000.0
+#define HOUSE_FUND_BASE_MIN 0.0
+#define HOUSE_FUND_BASE_MAX 100000000.0
+
 #define EMP_ID_LENGTH 6
 #define EMP_ID_MIN 100000
 #define EMP_ID_MAX 999999
@@ -102,6 +112,9 @@ int load_month(const char* file, Node** head, Node** tail);
 int save_month(const char* file, Node* head);
 Node* find_by_id(Node* head, long id);
 long get_count(void);
+void set_text_format(int escaped);
+int write_escaped_field(FILE *out, const char *key, const char *value);
+int text_is_safe(const char *text, int required);
 void set_list(void);
 int exist(long id);
 Node* remove_node(Node* p);
@@ -116,6 +129,8 @@ void print_money_column(double amount, size_t width);
 void calc_salary(Node* p);
 void calc_all(void);
 double calc_tax(double taxable);
+long long money_to_cents(double amount);
+double money_from_cents(long long cents);
 
 /* 各模块共用的输入、链表和档案接口。 */
 int read_line(char **line, size_t *allocated);
@@ -310,22 +325,143 @@ Input menu(void)
 
 /* ==================== 工资、个税与五险一金计算 ==================== */
 
-static double round_money(double amount)
+long long money_to_cents(double amount)
 {
-    return floor(amount * 100.0 + 0.5) / 100.0;
+    if (!isfinite(amount)) return 0;
+    if (amount >= 0.0) return (long long)(amount * 100.0 + 0.5);
+    return (long long)(amount * 100.0 - 0.5);
+}
+
+double money_from_cents(long long cents)
+{
+    return (double)cents / 100.0;
+}
+
+static long long monthly_tax_cents(long long taxable_c)
+{
+    long long rate_percent;
+    long long deduction_cents;
+    if (taxable_c <= 0) return 0;
+    if (taxable_c < 300001) { rate_percent = 3; deduction_cents = 0; }
+    else if (taxable_c < 1200001) { rate_percent = 10; deduction_cents = 21000; }
+    else if (taxable_c < 2500001) { rate_percent = 20; deduction_cents = 141000; }
+    else if (taxable_c < 3500001) { rate_percent = 25; deduction_cents = 266000; }
+    else if (taxable_c < 5500001) { rate_percent = 30; deduction_cents = 441000; }
+    else if (taxable_c < 8000001) { rate_percent = 35; deduction_cents = 716000; }
+    else { rate_percent = 45; deduction_cents = 1516000; }
+    return (taxable_c * rate_percent - deduction_cents * 100 + 50) / 100;
+}
+
+static long long annual_tax_cents(long long taxable_c)
+{
+    long long rate_percent;
+    long long deduction_cents;
+    if (taxable_c <= 0) return 0;
+    if (taxable_c <= 3600000) { rate_percent = 3; deduction_cents = 0; }
+    else if (taxable_c <= 14400000) { rate_percent = 10; deduction_cents = 252000; }
+    else if (taxable_c <= 30000000) { rate_percent = 20; deduction_cents = 1692000; }
+    else if (taxable_c <= 42000000) { rate_percent = 25; deduction_cents = 3192000; }
+    else if (taxable_c <= 66000000) { rate_percent = 30; deduction_cents = 5292000; }
+    else if (taxable_c <= 96000000) { rate_percent = 35; deduction_cents = 8592000; }
+    else { rate_percent = 45; deduction_cents = 18192000; }
+    return (taxable_c * rate_percent - deduction_cents * 100 + 50) / 100;
+}
+
+static long long clamp_base_cents(long long base_c, double min_yuan, double max_yuan)
+{
+    long long min_c = money_to_cents(min_yuan);
+    long long max_c = money_to_cents(max_yuan);
+    if (max_c > 0 && base_c > max_c) base_c = max_c;
+    if (base_c < min_c) base_c = min_c;
+    return base_c;
+}
+
+static long long rate_cents(long long base_c, double rate)
+{
+    long long basis_points = (long long)(rate * 10000.0 + 0.5);
+    if (base_c <= 0 || basis_points <= 0) return 0;
+    return (base_c * basis_points + 5000) / 10000;
+}
+
+typedef struct tax_history {
+    long long income_c;
+    long long social_c;
+    long long tax_c;
+    int months;
+} TaxHistory;
+
+static void collect_tax_history(long emp_id, int month, TaxHistory *history)
+{
+    int year = month / 100;
+    int current_month = month % 100;
+    int m;
+    for (m = 1; m < current_month; ++m) {
+        char file[64];
+        Node *first = NULL, *last = NULL;
+        Node *found;
+        if (!month_filename(year * 100 + m, file, sizeof file)) continue;
+        if (load_month(file, &first, &last) != 0) {
+            free_list(first);
+            continue;
+        }
+        found = find_effective(first, emp_id);
+        if (found != NULL) {
+            ++history->months;
+            history->income_c += money_to_cents(found->gross);
+            history->social_c += money_to_cents(found->house_fund)
+                + money_to_cents(found->pension) + money_to_cents(found->medical)
+                + money_to_cents(found->unemp);
+            history->tax_c += money_to_cents(found->tax);
+        }
+        free_list(first);
+    }
 }
 
 void calc_salary(Node* p)
 {
+    long long base_c, post_c, other_c, bonus_c;
+    long long house_base_c, pension_base_c, medical_base_c, unemp_base_c;
+    long long gross_c, house_c, pension_c, medical_c, unemp_c, social_c;
+    long long tax_c, deduct_c, net_c;
     if (p == NULL) return;
-    p->gross = round_money(p->base_pay + p->post_allow + p->other_allow + p->bonus);
-    p->house_fund = round_money(p->base_pay * HOUSE_FUND_RATE);
-    p->pension = round_money(p->base_pay * PENSION_RATE);
-    p->medical = round_money(p->base_pay * MEDICAL_RATE);
-    p->unemp = round_money(p->base_pay * UNEMP_RATE);
-    p->tax = calc_tax(p->gross - p->house_fund - p->pension - p->medical - p->unemp - TAX_THRESHOLD);
-    p->total_deduct = round_money(p->tax + p->house_fund + p->pension + p->medical + p->unemp);
-    p->net = round_money(p->gross - p->total_deduct);
+    base_c = money_to_cents(p->base_pay);
+    post_c = money_to_cents(p->post_allow);
+    other_c = money_to_cents(p->other_allow);
+    bonus_c = money_to_cents(p->bonus);
+    gross_c = base_c + post_c + other_c + bonus_c;
+    house_base_c = clamp_base_cents(base_c, HOUSE_FUND_BASE_MIN, HOUSE_FUND_BASE_MAX);
+    pension_base_c = clamp_base_cents(base_c, PENSION_BASE_MIN, PENSION_BASE_MAX);
+    medical_base_c = clamp_base_cents(base_c, MEDICAL_BASE_MIN, MEDICAL_BASE_MAX);
+    unemp_base_c = clamp_base_cents(base_c, UNEMP_BASE_MIN, UNEMP_BASE_MAX);
+    house_c = rate_cents(house_base_c, HOUSE_FUND_RATE);
+    pension_c = rate_cents(pension_base_c, PENSION_RATE);
+    medical_c = rate_cents(medical_base_c, MEDICAL_RATE);
+    unemp_c = rate_cents(unemp_base_c, UNEMP_RATE);
+    social_c = house_c + pension_c + medical_c + unemp_c;
+    if (cur_month > 0) {
+        TaxHistory history = { 0, 0, 0, 0 };
+        long long taxable_c;
+        long long due_c;
+        collect_tax_history(p->emp_id, cur_month, &history);
+        taxable_c = history.income_c + gross_c - history.social_c - social_c
+                  - (long long)(TAX_THRESHOLD * 100.0 + 0.5) * (history.months + 1);
+        due_c = annual_tax_cents(taxable_c);
+        tax_c = due_c - history.tax_c;
+        if (tax_c < 0) tax_c = 0;
+    } else {
+        tax_c = monthly_tax_cents(gross_c - social_c
+                                  - (long long)(TAX_THRESHOLD * 100.0 + 0.5));
+    }
+    deduct_c = tax_c + social_c;
+    net_c = gross_c - deduct_c;
+    p->gross = money_from_cents(gross_c);
+    p->house_fund = money_from_cents(house_c);
+    p->pension = money_from_cents(pension_c);
+    p->medical = money_from_cents(medical_c);
+    p->unemp = money_from_cents(unemp_c);
+    p->tax = money_from_cents(tax_c);
+    p->total_deduct = money_from_cents(deduct_c);
+    p->net = money_from_cents(net_c);
 }
 
 void calc_all(void)
@@ -336,17 +472,10 @@ void calc_all(void)
 
 double calc_tax(double taxable)
 {
-    double rate;
-    double deduction;
+    long long taxable_c;
     if (!(taxable > 0.0)) return 0.0;
-    if (taxable < 3000.01) { rate = 0.03; deduction = 0.0; }
-    else if (taxable < 12000.01) { rate = 0.10; deduction = 210.0; }
-    else if (taxable < 25000.01) { rate = 0.20; deduction = 1410.0; }
-    else if (taxable < 35000.01) { rate = 0.25; deduction = 2660.0; }
-    else if (taxable < 55000.01) { rate = 0.30; deduction = 4410.0; }
-    else if (taxable < 80000.01) { rate = 0.35; deduction = 7160.0; }
-    else { rate = 0.45; deduction = 15160.0; }
-    return round_money(taxable * rate - deduction);
+    taxable_c = money_to_cents(taxable);
+    return money_from_cents(monthly_tax_cents(taxable_c));
 }
 
 /* ==================== 全局链表状态与链表基础操作 ==================== */
@@ -417,6 +546,7 @@ int load_month(const char* file, Node** out_head, Node** out_tail)
     char *end;
     long total;
     long i;
+    int format;
     FILE *input;
     Node *first = NULL;
     Node *last = NULL;
@@ -428,7 +558,13 @@ int load_month(const char* file, Node** out_head, Node** out_tail)
         return -3;
     }
     trim_line_end(line);
-    if (strcmp(line, "SALARY_TEXT_1") != 0 || fgets(line, sizeof line, input) == NULL) {
+    if (strcmp(line, "SALARY_TEXT_1") == 0) format = 1;
+    else if (strcmp(line, "SALARY_TEXT_2") == 0) format = 2;
+    else {
+        fclose(input);
+        return -3;
+    }
+    if (fgets(line, sizeof line, input) == NULL) {
         fclose(input);
         return -3;
     }
@@ -442,6 +578,7 @@ int load_month(const char* file, Node** out_head, Node** out_tail)
         fclose(input);
         return -3;
     }
+    set_text_format(format == 2);
     for (i = 0; i < total; ++i) {
         Node *p = NULL;
         if (read_node(input, &p) != 0 || find_by_id(first, p->emp_id) != NULL) {
@@ -472,7 +609,7 @@ int load_month(const char* file, Node** out_head, Node** out_tail)
    返回 0 成功，非 0 失败。 */
 int save_month(const char* file, Node* head)
 {
-    static const char magic[] = "SALARY_TEXT_1";
+    static const char magic[] = "SALARY_TEXT_2";
     char temp[FILENAME_MAX];
     FILE *output;
     Node *p;
@@ -493,12 +630,11 @@ int save_month(const char* file, Node* head)
     if (fprintf(output, "%s\ntotal=%ld\n", magic, total) < 0) goto fail;
     for (p = head; p != NULL; p = p->next) {
         ++index;
+        if (fprintf(output, "--- 记录 %d ---\n编号=%06ld\n", index, p->emp_id) < 0) goto fail;
+        if (write_escaped_field(output, "姓名=", p->name) != 0) goto fail;
+        if (write_escaped_field(output, "部门=", p->dept) != 0) goto fail;
+        if (write_escaped_field(output, "职务=", p->title) != 0) goto fail;
         if (fprintf(output,
-                    "--- 记录 %d ---\n"
-                    "编号=%06ld\n"
-                    "姓名=%s\n"
-                    "部门=%s\n"
-                    "职务=%s\n"
                     "基本工资=%.2f\n"
                     "岗位津贴=%.2f\n"
                     "其他补贴=%.2f\n"
@@ -511,12 +647,11 @@ int save_month(const char* file, Node* head)
                     "失业=%.2f\n"
                     "扣除合计=%.2f\n"
                     "实发=%.2f\n"
-                    "已删除=%d\n"
-                    "备注=%s\n",
-                    index, p->emp_id, p->name, p->dept, p->title,
+                    "已删除=%d\n",
                     p->base_pay, p->post_allow, p->other_allow, p->bonus,
                     p->gross, p->tax, p->house_fund, p->pension, p->medical, p->unemp,
-                    p->total_deduct, p->net, p->deleted ? 1 : 0, p->remark) < 0) goto fail;
+                    p->total_deduct, p->net, p->deleted ? 1 : 0) < 0) goto fail;
+        if (write_escaped_field(output, "备注=", p->remark) != 0) goto fail;
     }
     if (fflush(output) != 0 || fclose(output) != 0) {
         remove(temp);
@@ -550,10 +685,7 @@ Node* find_by_id(Node* head, long id)
 
 long get_count(void)
 {
-    long total = 0;
-    Node *p;
-    for (p = head; p != NULL; p = p->next) ++total;
-    return total;
+    return count;
 }
 
 int exist(long id)
@@ -589,9 +721,11 @@ int valid_active(const Node *p)
     for (i = 0; i < 3; ++i) {
         if (!memchr(fields[i], '\0', NAME_SIZE)) return 0;
         n = strlen(fields[i]);
-        if (n == 0 || n >= NAME_SIZE) return 0;
+        if (n == 0 || n >= NAME_SIZE || !text_is_safe(fields[i], 1)) return 0;
     }
     if (!memchr(p->remark, '\0', REMARK_SIZE)
+        || strlen(p->remark) >= REMARK_SIZE
+        || !text_is_safe(p->remark, 0)
         || !isfinite(p->post_allow) || p->post_allow < 0.0
         || !isfinite(p->other_allow) || p->other_allow < 0.0
         || !isfinite(p->bonus) || p->bonus < 0.0
@@ -763,7 +897,7 @@ static int commit_new(Node *p)
     else head = NULL;
     tail = p->prev;
     p->prev = p->next = NULL;
-    count = get_count();
+    if (count > 0) --count;
     dirty = was_dirty;
     return 0;
 }
@@ -833,7 +967,7 @@ Input del_record(void)
             else head = next;
             if (next != NULL) next->prev = prev;
             else tail = prev;
-            count = get_count();
+            if (count > 0) --count;
             was_dirty = dirty;
             dirty = 1;
             if (save_current() == 0) {
@@ -848,7 +982,7 @@ Input del_record(void)
                 else head = p;
                 if (next != NULL) next->prev = p;
                 else tail = p;
-                count = get_count();
+                ++count;
             }
         }
     } else {
@@ -883,7 +1017,7 @@ Node* remove_node(Node* p)
     else tail = victim->prev;
     victim->prev = NULL;
     victim->next = NULL;
-    count = get_count();
+    if (count > 0) --count;
     free(victim);
     return count == 0 ? NULL : (head != NULL ? head : tail);
 }
@@ -1028,12 +1162,12 @@ static int edit_text(const char *prompt, char *value, size_t size)
         fflush(stdout);
         if (!read_line(&line, &capacity)) { free(line); return 0; }
         if (line[0] == '\0') { free(line); return 1; }
-        if (strlen(line) < size) {
+        if (strlen(line) < size && text_is_safe(line, 1)) {
             memcpy(value, line, strlen(line) + 1);
             free(line);
             return 1;
         }
-        printf("输入无效，最多 %d 字节。\n", (int)size - 1);
+        printf("输入无效，最多 %d 字节，且不能包含控制字符。\n", (int)size - 1);
     }
 }
 
@@ -1142,7 +1276,6 @@ void sort_nodes(int field, int descending)
         items[i]->prev = i > 0 ? items[i - 1] : NULL;
         items[i]->next = i < total - 1 ? items[i + 1] : NULL;
     }
-    count = get_count();
     free(items);
 }
 
@@ -1194,7 +1327,7 @@ Input help(void)
     ui_box_row(stdout, "3. 列表与查询结果每页显示 10 条：n-下一页，p-上一页，q-返回。", 78);
     ui_box_row(stdout, "4. 删除分逻辑删除与永久删除；逻辑删除记录可在“删除记录”中恢复。", 78);
     ui_box_row(stdout, "5. 统计只含有效记录。养老8%、医疗2%、失业0.5%、公积金12%", 78);
-    ui_box_row(stdout, "   均按基本工资取两位小数；个税按应发扣除五险一金及 5000 起征点累进。", 78);
+    ui_box_row(stdout, "   按基本工资乘比例并受缴费基数上下限约束；个税按年度累计预扣法计算。", 78);
     ui_box_row(stdout, "6. 部门统计、应发分段、扣除合计和工资排序结果均保存在当月档案中。", 78);
     ui_box_row(stdout, "7. 汇总报表和工资条可输出到指定 UTF-8 文本文件，同名文件会被覆盖。", 78);
     ui_box_row(stdout, "8. 编译：在本目录执行 make，运行 ./salary；需要 C11 编译器与浮点库。", 78);
@@ -1292,10 +1425,12 @@ Input month_compare(void)
             snprintf(row_data[row_count][1], sizeof row_data[row_count][1], "%s", a->name);
             snprintf(row_data[row_count][2], sizeof row_data[row_count][2], "%.2f", early->gross);
             snprintf(row_data[row_count][3], sizeof row_data[row_count][3], "%.2f", late->gross);
-            snprintf(row_data[row_count][4], sizeof row_data[row_count][4], "%.2f", late->gross - early->gross);
+            snprintf(row_data[row_count][4], sizeof row_data[row_count][4], "%.2f",
+                     money_from_cents(money_to_cents(late->gross) - money_to_cents(early->gross)));
             snprintf(row_data[row_count][5], sizeof row_data[row_count][5], "%.2f", early->net);
             snprintf(row_data[row_count][6], sizeof row_data[row_count][6], "%.2f", late->net);
-            snprintf(row_data[row_count][7], sizeof row_data[row_count][7], "%.2f", late->net - early->net);
+            snprintf(row_data[row_count][7], sizeof row_data[row_count][7], "%.2f",
+                     money_from_cents(money_to_cents(late->net) - money_to_cents(early->net)));
             snprintf(row_data[row_count][8], sizeof row_data[row_count][8], "%s", "");
             for (j = 0; j < 9; ++j) cells[row_count * 9 + j] = row_data[row_count][j];
             ++row_count;
@@ -1344,10 +1479,6 @@ Input report_print(void)
 
 /* ==================== 月度档案、历史月份读取与月份数据汇总 ==================== */
 
-#ifdef _WIN32
-#else
-#endif
-
 int month_filename(int month, char *out, size_t size)
 {
     int y = month / 100;
@@ -1385,6 +1516,8 @@ int open_period(int month)
     char file[64];
     Node *first = NULL;
     Node *last = NULL;
+    Node *scan;
+    long loaded = 0;
     int result;
     if (!month_filename(month, file, sizeof file)) return 1;
     result = load_month(file, &first, &last);
@@ -1394,11 +1527,12 @@ int open_period(int month)
         else printf("无法加载档案（文件或内存错误）。\n");
         return result == -2 ? 2 : 1;
     }
+    for (scan = first; scan != NULL; scan = scan->next) ++loaded;
     free_list(head);
     head = first;
     tail = last;
     cur_month = month;
-    count = get_count();
+    count = loaded;
     dirty = 0;
     return 0;
 }
@@ -1578,7 +1712,7 @@ static void list_all_months(void)
         char file[64];
         Node *mhead = NULL, *mtail = NULL, *p;
         long active = 0, deleted = 0;
-        double gross = 0.0, deduct = 0.0, net = 0.0;
+        long long gross_c = 0, deduct_c = 0, net_c = 0;
         snprintf(row_data[i][0], sizeof row_data[i][0], "%04d-%02d",
                  months[i] / 100, months[i] % 100);
         if (!month_filename(months[i], file, sizeof file)
@@ -1595,15 +1729,15 @@ static void list_all_months(void)
         for (p = mhead; p != NULL; p = p->next) {
             if (p->deleted) { ++deleted; continue; }
             ++active;
-            gross += p->gross;
-            deduct += p->total_deduct;
-            net += p->net;
+            gross_c += money_to_cents(p->gross);
+            deduct_c += money_to_cents(p->total_deduct);
+            net_c += money_to_cents(p->net);
         }
         snprintf(row_data[i][1], sizeof row_data[i][1], "%ld", active);
         snprintf(row_data[i][2], sizeof row_data[i][2], "%ld", deleted);
-        snprintf(row_data[i][3], sizeof row_data[i][3], "%.2f", gross);
-        snprintf(row_data[i][4], sizeof row_data[i][4], "%.2f", deduct);
-        snprintf(row_data[i][5], sizeof row_data[i][5], "%.2f", net);
+        snprintf(row_data[i][3], sizeof row_data[i][3], "%.2f", money_from_cents(gross_c));
+        snprintf(row_data[i][4], sizeof row_data[i][4], "%.2f", money_from_cents(deduct_c));
+        snprintf(row_data[i][5], sizeof row_data[i][5], "%.2f", money_from_cents(net_c));
         for (j = 0; j < 6; ++j) cells[i * 6 + j] = row_data[i][j];
         free_list(mhead);
     }
@@ -1688,12 +1822,6 @@ Input month_manage(void)
 }
 
 /* ==================== 控制台输入校验与金额格式化 ==================== */
-
-#ifndef SALARY_TESTING
-#ifdef _WIN32
-#else
-#endif
-#endif
 
 void print_newline(void)
 {
@@ -1973,6 +2101,18 @@ int read_line(char **line, size_t *allocated)
     return 1;
 }
 
+int text_is_safe(const char *text, int required)
+{
+    const unsigned char *p = (const unsigned char *)text;
+    int has_chars = 0;
+    while (*p != '\0') {
+        if (*p < 0x20 || *p == 0x7F) return 0;
+        has_chars = 1;
+        ++p;
+    }
+    return required ? has_chars : 1;
+}
+
 int ask_text(const char *prompt, char *out, size_t size, int required)
 {
     char *line = NULL;
@@ -1988,12 +2128,12 @@ int ask_text(const char *prompt, char *out, size_t size, int required)
             free(line);
             return 1;
         }
-        if (line[0] != '\0' && strlen(line) < size) {
+        if (line[0] != '\0' && strlen(line) < size && text_is_safe(line, 1)) {
             memcpy(out, line, strlen(line) + 1);
             free(line);
             return 1;
         }
-        printf("输入无效，最多 %d 字节，且不能为空。\n", (int)size - 1);
+        printf("输入无效，最多 %d 字节，且不能为空或包含控制字符。\n", (int)size - 1);
     }
 }
 
@@ -2181,6 +2321,51 @@ static void trim_eol(char *s)
     if (n > 0 && s[n - 1] == '\r') s[--n] = '\0';
 }
 
+static int decode_text_field(const char *src, char *out, size_t size)
+{
+    size_t i = 0, used = 0;
+    while (src[i] != '\0') {
+        unsigned char c = (unsigned char)src[i++];
+        if (c == '\\') {
+            char escaped = src[i];
+            if (escaped == '\0') return -1;
+            ++i;
+            if (escaped == '\\') c = '\\';
+            else if (escaped == '=') c = '=';
+            else if (escaped == 'n') c = '\n';
+            else if (escaped == 'r') c = '\r';
+            else return -1;
+        }
+        if (used + 1 >= size) return -1;
+        out[used++] = (char)c;
+    }
+    out[used] = '\0';
+    return 0;
+}
+
+static int text_decode_escapes = 1;
+
+void set_text_format(int escaped)
+{
+    text_decode_escapes = escaped != 0;
+}
+
+int write_escaped_field(FILE *out, const char *key, const char *value)
+{
+    const unsigned char *p = (const unsigned char *)value;
+    if (fputs(key, out) == EOF) return -1;
+    while (*p != '\0') {
+        if (*p == '\\') { if (fputs("\\\\", out) == EOF) return -1; }
+        else if (*p == '=') { if (fputs("\\=", out) == EOF) return -1; }
+        else if (*p == '\n') { if (fputs("\\n", out) == EOF) return -1; }
+        else if (*p == '\r') { if (fputs("\\r", out) == EOF) return -1; }
+        else if (*p < 0x20 || *p == 0x7F) return -1;
+        else if (fputc(*p, out) == EOF) return -1;
+        ++p;
+    }
+    return fputc('\n', out) == EOF ? -1 : 0;
+}
+
 static int read_text_field(FILE *in, const char *key, char *out, size_t size)
 {
     char line[512];
@@ -2188,8 +2373,13 @@ static int read_text_field(FILE *in, const char *key, char *out, size_t size)
     if (fgets(line, sizeof line, in) == NULL) return -1;
     trim_eol(line);
     if (strncmp(line, key, klen) != 0) return -1;
-    if (strlen(line + klen) >= size) return -1;
-    memcpy(out, line + klen, strlen(line + klen) + 1);
+    if (!text_decode_escapes) {
+        if (strlen(line + klen) >= size) return -1;
+        memcpy(out, line + klen, strlen(line + klen) + 1);
+        return 0;
+    }
+    if (decode_text_field(line + klen, out, size) != 0) return -1;
+    if (!text_is_safe(out, 0)) return -1;
     return 0;
 }
 
@@ -2307,20 +2497,22 @@ Input statistics(void)
             for (p = head; p != NULL; p = p->next) {
                 Node *q;
                 int n = 0, seen = 0, j;
-                double sum_gross = 0.0, sum_net = 0.0;
+                long long sum_gross_c = 0, sum_net_c = 0;
                 if (p->deleted) continue;
                 for (q = head; q != p; q = q->next) if (!q->deleted && strcmp(q->dept, p->dept) == 0) seen = 1;
                 if (seen) continue;
                 for (q = p; q != NULL; q = q->next) {
                     if (q->deleted || strcmp(q->dept, p->dept) != 0) continue;
                     ++n;
-                    sum_gross += q->gross;
-                    sum_net += q->net;
+                    sum_gross_c += money_to_cents(q->gross);
+                    sum_net_c += money_to_cents(q->net);
                 }
                 snprintf(row_data[row_count][0], sizeof row_data[row_count][0], "%s", p->dept);
                 snprintf(row_data[row_count][1], sizeof row_data[row_count][1], "%d", n);
-                snprintf(row_data[row_count][2], sizeof row_data[row_count][2], "%.2f", sum_gross / n);
-                snprintf(row_data[row_count][3], sizeof row_data[row_count][3], "%.2f", sum_net / n);
+                snprintf(row_data[row_count][2], sizeof row_data[row_count][2], "%.2f",
+                         money_from_cents((sum_gross_c + n / 2) / n));
+                snprintf(row_data[row_count][3], sizeof row_data[row_count][3], "%.2f",
+                         money_from_cents((sum_net_c + n / 2) / n));
                 for (j = 0; j < 4; ++j) cells[row_count * 4 + j] = row_data[row_count][j];
                 ++row_count;
             }
@@ -2362,12 +2554,14 @@ Input statistics(void)
             static const int widths[2] = { 12, 18 };
             static const char *heads[2] = { "项目", "合计（有效记录）" };
             static const char *label[7] = { "应发", "个税", "公积金", "养老", "医疗", "失业", "总扣除" };
-            double sum[7] = {0, 0, 0, 0, 0, 0, 0};
+            long long sum[7] = {0, 0, 0, 0, 0, 0, 0};
             int i;
             for (p = head; p != NULL; p = p->next) {
                 if (p->deleted) continue;
-                sum[0] += p->gross; sum[1] += p->tax; sum[2] += p->house_fund; sum[3] += p->pension;
-                sum[4] += p->medical; sum[5] += p->unemp; sum[6] += p->total_deduct;
+                sum[0] += money_to_cents(p->gross); sum[1] += money_to_cents(p->tax);
+                sum[2] += money_to_cents(p->house_fund); sum[3] += money_to_cents(p->pension);
+                sum[4] += money_to_cents(p->medical); sum[5] += money_to_cents(p->unemp);
+                sum[6] += money_to_cents(p->total_deduct);
             }
             clrscr();
             ui_title_box(stdout, "扣除合计统计", 44);
@@ -2378,7 +2572,7 @@ Input statistics(void)
                 char buffers[2][32];
                 const char *cells[2];
                 snprintf(buffers[0], sizeof buffers[0], "%s", label[i]);
-                snprintf(buffers[1], sizeof buffers[1], "%.2f", sum[i]);
+                snprintf(buffers[1], sizeof buffers[1], "%.2f", money_from_cents(sum[i]));
                 cells[0] = buffers[0];
                 cells[1] = buffers[1];
                 ui_table_row(stdout, cells, widths, 2);
@@ -2400,20 +2594,22 @@ static void view_report(FILE *out, int summary)
     };
     Node *p;
     int active = 0;
-    double gross = 0, deductions = 0, net = 0, tax = 0;
+    long long gross = 0, deductions = 0, net = 0, tax = 0;
     for (p = head; p != NULL; p = p->next) {
         if (p->deleted) continue;
         ++active;
-        gross += p->gross;
-        deductions += p->total_deduct;
-        net += p->net;
-        tax += p->tax;
+        gross += money_to_cents(p->gross);
+        deductions += money_to_cents(p->total_deduct);
+        net += money_to_cents(p->net);
+        tax += money_to_cents(p->tax);
     }
     ui_title_box(out, summary ? "汇总报表" : "工资条", 44);
     fprintf(out, "月份：%04d-%02d  有效人数：%d\n", cur_month / 100, cur_month % 100, active);
     if (active == 0) { fprintf(out, "没有有效的工资记录。\n"); return; }
     if (summary) {
-        fprintf(out, "应发合计 %.2f  扣除合计 %.2f  实发合计 %.2f  个税合计 %.2f\n", gross, deductions, net, tax);
+        fprintf(out, "应发合计 %.2f  扣除合计 %.2f  实发合计 %.2f  个税合计 %.2f\n",
+                money_from_cents(gross), money_from_cents(deductions),
+                money_from_cents(net), money_from_cents(tax));
         ui_table_rule(out, "┌", "┬", "┐", widths, 11);
         ui_table_row(out, heads, widths, 11);
         ui_table_rule(out, "├", "┼", "┤", widths, 11);
@@ -2474,7 +2670,7 @@ void print_report(void)
     };
     Node *p;
     int active = 0, row_count = 0, j;
-    double gross = 0, deductions = 0, net = 0, tax = 0;
+    long long gross = 0, deductions = 0, net = 0, tax = 0;
     char subtitle[256];
     char (*row_data)[11][32];
     const char **cells;
@@ -2482,10 +2678,10 @@ void print_report(void)
     for (p = head; p != NULL; p = p->next) {
         if (p->deleted) continue;
         ++active;
-        gross += p->gross;
-        deductions += p->total_deduct;
-        net += p->net;
-        tax += p->tax;
+        gross += money_to_cents(p->gross);
+        deductions += money_to_cents(p->total_deduct);
+        net += money_to_cents(p->net);
+        tax += money_to_cents(p->tax);
     }
     if (active == 0) {
         printf("\n");
@@ -2522,7 +2718,9 @@ void print_report(void)
     }
     snprintf(subtitle, sizeof subtitle,
              "月份：%04d-%02d  有效人数：%d\n应发合计 %.2f  扣除合计 %.2f  实发合计 %.2f  个税合计 %.2f",
-             cur_month / 100, cur_month % 100, active, gross, deductions, net, tax);
+             cur_month / 100, cur_month % 100, active,
+             money_from_cents(gross), money_from_cents(deductions),
+             money_from_cents(net), money_from_cents(tax));
     printf("\n");
     ui_browse_rows("汇总报表", subtitle, heads, widths, 11, cells, row_count);
     free(cells);
@@ -2556,3 +2754,4 @@ int print_reports(const char *filename, int summary)
     if (!ok) remove(temporary);
     return ok ? 0 : 1;
 }
+
