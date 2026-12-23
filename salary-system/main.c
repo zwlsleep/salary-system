@@ -64,8 +64,7 @@ static Input employee_manage(void)
         char title[64];
         static const char *rows[] = {
             " 1. 录入职工", " 2. 显示列表", " 3. 查询记录",
-            " 4. 修改记录", " 5. 删除记录", " 6. 打开或新建月份",
-            " 0. 返回"
+            " 4. 修改记录", " 5. 删除记录", " 0. 返回"
         };
         clrscr();
         if (cur_month > 0)
@@ -73,16 +72,9 @@ static Input employee_manage(void)
                      cur_month / 100, cur_month % 100);
         else snprintf(title, sizeof title, "职工管理");
         printf("\n");
-        choice = ui_menu_select(title, 44, rows, 7, "请选择：");
+        choice = ui_menu_select(title, 44, rows, 6, "请选择：");
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
-        if (choice == 6) {
-            int st = choose_month();
-            if (st == 1) return (Input){0, 0, 1};
-            if (st < 0) continue;
-            menu_pause();
-            continue;
-        }
         switch (choice) {
         case 1: result = add_record(); break;
         case 2: result = display(); break;

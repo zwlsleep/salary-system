@@ -126,6 +126,7 @@ int open_period(int month);
 int save_current(void);
 int signed_out_with_changes(void);
 int ensure_month_open(void);
+int ensure_history_month_open(void);
 int choose_month(void);
 
 /* 职工记录显示、查询、修改与排序 */

@@ -19,8 +19,6 @@ class SalaryCli(unittest.TestCase):
         return any(self.here.glob("sal_*.dat"))
 
     def go(self,*lines):
-        if self.has_archive() and lines and lines[0]=="1" and len(lines)>1 and lines[1]!="0":
-            lines=("1","0")+tuple(lines[1:])
         return self.go_raw(*lines)
 
     def go_raw(self,*lines):
@@ -34,12 +32,16 @@ class SalaryCli(unittest.TestCase):
                 raise AssertionError(f"新进程未能读取刚创建的档案：存在 {name}")
         return proc.stdout.decode()
 
-    def run_month(self,month,*lines):
+    def open_month(self,month,*lines):
         y,m=divmod(month,100)
-        return self.go("1","4",f"{y} {m:02d}","","0",*lines)
+        n=len(list(self.here.glob("sal_*.dat")))
+        return self.go("1",str(n+1),f"{y} {m:02d}",*lines)
+
+    def run_month(self,month,*lines):
+        return self.open_month(month,"0",*lines)
 
     def create(self,year,month,*lines):
-        return self.go("1","4",f"{year} {month}","",*lines)
+        return self.open_month(year*100+month,*lines)
 
     def add(self,month,emp_id,name,dept,title,pay,remark="",yes="y"):
         return self.run_month(month,"2","1",emp_id,name,dept,title,pay,0,0,0,remark,yes)
@@ -53,7 +55,7 @@ class SalaryCli(unittest.TestCase):
         self.assertEqual(out.count("0. 退出"),2)
         self.assertIn("无记录",self.run_month(202612,"2","2","1","","0"))
         self.assertIn("已打开",self.create(2026,12,"0"))
-        self.assertIn("请输入年份",self.go("1","4","2026 13","2026 12","","0"))
+        self.assertIn("请输入年份",self.go("1","2","2026 13","2026 12","0"))
 
     def test_add_search_changes_save(self):
         self.create(2026,12,"0")
@@ -93,7 +95,7 @@ class SalaryCli(unittest.TestCase):
         self.create(2025,12,"0")
         self.add(202512,100001,"早期","研发","员工",6000)
         self.assertIn("已新建",self.create(2026,1,"0"))
-        self.assertIn("已打开",self.go("1","4","2025 12","","0"))
+        self.assertIn("已打开",self.open_month(202512,"0"))
         self.assertIn("6000",self.run_month(202512,"2","5",100001,"y","n"))
         out=self.run_month(202512,"1","0","3","1","","0")
         self.assertIn("汇总报表",out)
@@ -101,29 +103,26 @@ class SalaryCli(unittest.TestCase):
         self.assertIn("对比历史年月",out)
 
     def test_direct_open_or_create_at_operation_entry(self):
-        out=self.go("2","1","2026 12",100001,"张三","研发","工程师",10000,0,0,0,"","y","","0","0")
-        self.assertIn("当前未打开月份",out)
+        out=self.go("2","1","1","2026 12",100001,"张三","研发","工程师",10000,0,0,0,"","y","","0","0")
+        self.assertIn("读取其他年月（若不存在则新建月份）",out)
         self.assertIn("已新建并打开空档案 sal_202612.dat",out)
         self.assertIn("新增完成",out)
         self.assertTrue((self.here/"sal_202612.dat").exists())
 
-    def test_employee_menu_open_or_create_month(self):
-        out=self.go("2","6","2026 04","","6","2025 11","","0","0")
-        self.assertIn("6. 打开或新建月份",out)
-        self.assertIn("已新建并打开空档案 sal_202604.dat",out)
-        self.assertIn("已新建并打开空档案 sal_202511.dat",out)
-        self.assertIn("（当前 202511）",out)
-        self.assertTrue((self.here/"sal_202604.dat").exists())
-        self.assertTrue((self.here/"sal_202511.dat").exists())
+    def test_employee_menu_has_no_open_month_option(self):
+        out=self.go("2","0","0")
+        self.assertIn("5. 删除记录",out)
+        self.assertNotIn("6. 打开或新建月份",out)
+        self.assertNotIn("sal_202604.dat",out)
 
     def test_zero_cancel_returns_without_pause(self):
         out=self.go("2","1","0","0","0")
-        self.assertIn("当前未打开月份",out)
+        self.assertIn("暂未检测到已有档案月份",out)
         self.assertNotIn("按回车继续",out)
-        out=self.go("2","1","2026 05","0","0","0")
+        out=self.go("2","1","1","2026 05","0","0","0")
         self.assertIn("已新建并打开空档案 sal_202605.dat",out)
         self.assertNotIn("按回车继续",out)
-        out=self.go("1","2","2026 01","0","0","0")
+        out=self.go("1","1","2","0","0","0")
         self.assertIn("对比历史年月",out)
         self.assertNotIn("按回车继续",out)
 
@@ -178,15 +177,15 @@ class SalaryCli(unittest.TestCase):
         self.assertIn("第 2 / 2 页，共 12 条记录",out)
 
     def test_direct_compare_and_report_without_preopen(self):
-        out=self.go("1","2","2026 01","2025 12","","0","0")
-        self.assertIn("当前未打开月份",out)
+        out=self.go("1","0","2","1","2026 01","2025 12","","0","0")
+        self.assertIn("读取其他年月（若不存在则新建月份）",out)
         self.assertIn("已新建并打开空档案 sal_202601.dat",out)
         self.assertIn("对比历史年月",out)
         self.assertIn("本月 202601 对比历史 202512",out)
         self.assertTrue((self.here/"sal_202512.dat").exists())
 
     def test_direct_report_without_preopen(self):
-        out=self.go("1","3","2026 03","1","","0","0","0")
+        out=self.go("1","0","3","1","1","2026 03","","0","0","0")
         self.assertIn("已新建并打开空档案 sal_202603.dat",out)
         self.assertIn("汇总报表",out)
         self.assertTrue((self.here/"sal_202603.dat").exists())
@@ -197,7 +196,7 @@ class SalaryCli(unittest.TestCase):
         self.create(2026,1,"0")
         self.add(202601,100002,"后期","销售","员工",8000)
         out=self.go_raw("1","1","0","0")
-        self.assertIn("检测到已有档案月份",out)
+        self.assertNotIn("检测到已有档案月份",out)
         self.assertIn("2025 年 12 月",out)
         self.assertIn("2026 年 01 月",out)
         self.assertIn("已打开 2025 年 12 月，有效记录 1",out)
@@ -219,8 +218,23 @@ class SalaryCli(unittest.TestCase):
         self.assertNotIn("检测到已有档案月份",out)
         self.assertNotIn("请选择要打开的月份",out)
         self.assertIn("企业员工薪资管理系统",out)
-        out=self.go("1","4","2026 03","","0")
+        out=self.go("1","3","2026 03","0")
         self.assertIn("该月份不存在，已新建并打开空档案 sal_202603.dat",out)
+
+    def test_statistics_only_opens_existing_history_month(self):
+        self.create(2025,12,"0")
+        self.add(202512,100001,"早期","研发","员工",6000)
+        out=self.go_raw("3","1","0","0")
+        self.assertIn("选择月份",out)
+        self.assertIn("2025 年 12 月",out)
+        self.assertNotIn("读取其他年月",out)
+        self.assertNotIn("新建月份",out)
+        self.assertIn("统计汇总",out)
+
+    def test_statistics_without_archive_does_not_create_month(self):
+        out=self.go_raw("3","","0")
+        self.assertIn("暂无历史月份档案",out)
+        self.assertFalse(list(self.here.glob("sal_*.dat")))
 
 
 if __name__=="__main__":

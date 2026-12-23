@@ -150,7 +150,7 @@ Input report_print(void)
 Input statistics(void)
 {
     clrscr();
-    if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 1, 0};
+    if (cur_month <= 0 && !ensure_history_month_open()) return (Input){0, 1, 0};
     if (get_count() == 0) { printf("\n无记录，无法统计。\n"); menu_pause(); return (Input){0, 0, 0}; }
     for (;;) {
         int choice, active = 0;
@@ -159,12 +159,12 @@ Input statistics(void)
         Node *p;
         static const char *rows[] = {
             " 1. 部门统计", " 2. 应发分段", " 3. 扣除合计",
-            " 4. 工资排序", " 0. 返回"
+            " 4. 工资排序", " 5. 显示所有员工", " 0. 返回"
         };
         clrscr();
         if (total == 0) { printf("\n无记录，无法统计。\n"); menu_pause(); return (Input){0, 0, 0}; }
         printf("\n");
-        choice = ui_menu_select("统计汇总", 44, rows, 5, "请选择统计类型：");
+        choice = ui_menu_select("统计汇总", 44, rows, 6, "请选择统计类型：");
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
         if (choice == 4) {
@@ -172,6 +172,10 @@ Input statistics(void)
             if (sorted.end_of_input || sorted.signed_out) return sorted;
             if (sorted.input_error) continue;
             menu_pause();
+            continue;
+        }
+        if (choice == 5) {
+            print_page(head, 0);
             continue;
         }
         for (p = head; p != NULL; p = p->next) if (!p->deleted) ++active;

@@ -107,13 +107,19 @@ static void open_or_create_period(int ym)
     }
 }
 
+static int read_history_month(int allow_create);
+
 int ensure_month_open(void)
 {
-    int ym;
     if (cur_month > 0) return 1;
-    if (!ask_period("当前未打开月份，请输入要打开或新建的年月（YYYY MM，不存在则新建，0 取消）：", &ym)) return 0;
-    if (ym == 0) return 0;
-    open_or_create_period(ym);
+    (void)read_history_month(1);
+    return cur_month > 0;
+}
+
+int ensure_history_month_open(void)
+{
+    if (cur_month > 0) return 1;
+    (void)read_history_month(0);
     return cur_month > 0;
 }
 
@@ -210,32 +216,45 @@ static int collect_months(int *months, int limit)
 }
 
 /* 0 已读取, 1 退出, -1 取消/保留, -2 EOF */
-static int read_history_month(void)
+static int read_history_month(int allow_create)
 {
     int months[120];
-    int n, choice, i, ym;
+    int n, choice, i, ym, row_count;
     char row_data[122][64];
     const char *rows[122];
     n = collect_months(months, 120);
-    if (n <= 0) return -1;
-    printf("\n检测到已有档案月份：\n");
-    for (i = 0; i < n; ++i) {
-        snprintf(row_data[i], sizeof row_data[i], " %2d. %04d 年 %02d 月", i + 1,
-                 months[i] / 100, months[i] % 100);
-        rows[i] = row_data[i];
+    if (n <= 0 && !allow_create) {
+        printf("\n暂无历史月份档案。\n");
+        menu_pause();
+        return -1;
     }
-    if (cur_month > 0)
+    if (n > 0) {
+        for (i = 0; i < n; ++i) {
+            snprintf(row_data[i], sizeof row_data[i], " %2d. %04d 年 %02d 月", i + 1,
+                     months[i] / 100, months[i] % 100);
+            rows[i] = row_data[i];
+        }
+    } else {
+        printf("\n暂未检测到已有档案月份。\n");
+    }
+    if (!allow_create)
+        snprintf(row_data[n], sizeof row_data[n], "  0. 返回");
+    else if (cur_month > 0)
         snprintf(row_data[n], sizeof row_data[n], "  0. 保留当前月份");
     else
         snprintf(row_data[n], sizeof row_data[n], "  0. 不读取");
     rows[n] = row_data[n];
-    snprintf(row_data[n + 1], sizeof row_data[n + 1],
-             " %2d. 读取其他年月（若不存在则新建月份）", n + 1);
-    rows[n + 1] = row_data[n + 1];
-    choice = ui_menu_select("选择月份", 52, rows, n + 2, "请选择要读取的月份：");
+    row_count = n + 1;
+    if (allow_create) {
+        snprintf(row_data[n + 1], sizeof row_data[n + 1],
+                 " %2d. 读取其他年月（若不存在则新建月份）", n + 1);
+        rows[n + 1] = row_data[n + 1];
+        row_count = n + 2;
+    }
+    choice = ui_menu_select("选择月份", 52, rows, row_count, "请选择要读取的月份：");
     if (choice < 0) return -2;
     if (choice == 0) return -1;
-    if (choice == n + 1) {
+    if (allow_create && choice == n + 1) {
         if (!ask_period("要读取的年月（YYYY MM，0 取消）：", &ym)) return -2;
         if (ym == 0) return -1;
         return switch_month(ym);
@@ -338,7 +357,7 @@ Input month_manage(void)
 {
     int pick;
     clrscr();
-    pick = read_history_month();
+    pick = read_history_month(1);
     if (pick == -2) return (Input){1, 0, 0};
     if (pick == 1) return (Input){0, 0, 1};
     for (;;) {
