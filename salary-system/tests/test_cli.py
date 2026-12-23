@@ -88,8 +88,8 @@ class SalaryCli(unittest.TestCase):
         out=self.run_month(202612,"2","5",100002,"y","","5",100002,"2","y","","0","0")
         self.assertIn("已永久删除",out)
         self.assertIn("未找到",self.run_month(202612,"2","5",100002))
-        self.assertIn("总扣除",self.run_month(202612,"3","3"))
-        self.assertIn("100003",self.run_month(202612,"3","4","1","2","","0","2","2","1","","0"))
+        self.assertIn("总扣除",self.run_month(202612,"3","4"))
+        self.assertIn("100003",self.run_month(202612,"3","5","1","2","","0","2","2","1","","0"))
 
     def test_two_months_and_report(self):
         self.create(2025,12,"0")
@@ -129,7 +129,7 @@ class SalaryCli(unittest.TestCase):
     def test_pause_prompt_without_zero_return(self):
         self.create(2026,12,"0")
         self.add(202612,100001,"张三","研发","工程师",10000)
-        out=self.run_month(202612,"3","2","0","0","0")
+        out=self.run_month(202612,"3","3","0","0","0")
         self.assertIn("按回车继续...",out)
         self.assertNotIn("输入 0 返回",out)
         self.assertNotIn("按0返回",out)
@@ -230,6 +230,7 @@ class SalaryCli(unittest.TestCase):
         self.assertNotIn("读取其他年月",out)
         self.assertNotIn("新建月份",out)
         self.assertIn("统计汇总",out)
+        self.assertIn("2. 员工统计",out)
 
     def test_statistics_without_archive_does_not_create_month(self):
         out=self.go_raw("3","","0")

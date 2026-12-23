@@ -158,8 +158,8 @@ Input statistics(void)
         long total = get_count();
         Node *p;
         static const char *rows[] = {
-            " 1. 部门统计", " 2. 应发分段", " 3. 扣除合计",
-            " 4. 工资排序", " 5. 显示所有员工", " 0. 返回"
+            " 1. 部门统计", " 2. 员工统计", " 3. 应发分段",
+            " 4. 扣除合计", " 5. 工资排序", " 0. 返回"
         };
         clrscr();
         if (total == 0) { printf("\n无记录，无法统计。\n"); menu_pause(); return (Input){0, 0, 0}; }
@@ -167,14 +167,14 @@ Input statistics(void)
         choice = ui_menu_select("统计汇总", 44, rows, 6, "请选择统计类型：");
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
-        if (choice == 4) {
+        if (choice == 5) {
             Input sorted = sort();
             if (sorted.end_of_input || sorted.signed_out) return sorted;
             if (sorted.input_error) continue;
             menu_pause();
             continue;
         }
-        if (choice == 5) {
+        if (choice == 2) {
             print_page(head, 0);
             continue;
         }
@@ -220,7 +220,7 @@ Input statistics(void)
             ui_browse_rows("部门统计", NULL, NULL, heads, widths, 4, cells, row_count);
             free(cells);
             free(row_data);
-        } else if (choice == 2) {
+        } else if (choice == 3) {
             static const int widths[3] = { 24, 8, 12 };
             static const char *heads[3] = { "区间", "人数", "占比" };
             static const char *label[5] = { ">=10000", "[8000,10000)", "[6000,8000)", "[4000,6000)", "[0,4000)" };
