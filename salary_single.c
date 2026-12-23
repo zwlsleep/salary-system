@@ -15,16 +15,13 @@
 
 #ifdef _WIN32
 #include <windows.h>
-#else
-#include <dirent.h>
-#endif
-
-#ifndef SALARY_TESTING
-#ifdef _WIN32
+#include <conio.h>
 #include <io.h>
 #else
+#include <dirent.h>
+#include <termios.h>
 #include <unistd.h>
-#endif
+#include <sys/select.h>
 #endif
 
 #define NAME_SIZE 20
@@ -136,6 +133,7 @@ double money_from_cents(long long cents);
 int read_line(char **line, size_t *allocated);
 int ask_yes_no(const char *prompt);
 int ask_choice(const char *prompt, int low, int high);
+int ui_menu_select(const char *title, int width, const char *rows[], int row_count, const char *prompt);
 int ask_text(const char *prompt, char *out, size_t size, int required);
 int ask_int(const char *prompt, long low, long high, long *out);
 int ask_money(const char *prompt, double *out);
@@ -228,47 +226,24 @@ int main(void)
 
 /* ==================== 主菜单与职工管理菜单 ==================== */
 
-void print_menu(void)
-{
-    char title[64];
-    clrscr();
-    if (cur_month > 0)
-        snprintf(title, sizeof title, "企业员工薪资管理系统（%04d%02d）",
-                 cur_month / 100, cur_month % 100);
-    else snprintf(title, sizeof title, "企业员工薪资管理系统");
-    printf("\n");
-    ui_box_header(stdout, title, 44);
-    ui_box_row(stdout, " 1. 月度档案", 44);
-    ui_box_row(stdout, " 2. 职工管理", 44);
-    ui_box_row(stdout, " 3. 统计汇总", 44);
-    ui_box_row(stdout, " 4. 帮助", 44);
-    ui_box_row(stdout, " 0. 退出", 44);
-    ui_box_end(stdout, 44);
-    fflush(stdout);
-}
-
 static Input employee_manage(void)
 {
     for (;;) {
         int choice;
         Input result;
         char title[64];
+        static const char *rows[] = {
+            " 1. 录入职工", " 2. 显示列表", " 3. 查询记录",
+            " 4. 修改记录", " 5. 删除记录", " 6. 打开或新建月份",
+            " 0. 返回"
+        };
         clrscr();
         if (cur_month > 0)
             snprintf(title, sizeof title, "职工管理（当前 %04d%02d）",
                      cur_month / 100, cur_month % 100);
         else snprintf(title, sizeof title, "职工管理");
         printf("\n");
-        ui_box_header(stdout, title, 44);
-        ui_box_row(stdout, " 1. 录入职工", 44);
-        ui_box_row(stdout, " 2. 显示列表", 44);
-        ui_box_row(stdout, " 3. 查询记录", 44);
-        ui_box_row(stdout, " 4. 修改记录", 44);
-        ui_box_row(stdout, " 5. 删除记录", 44);
-        ui_box_row(stdout, " 6. 打开或新建月份", 44);
-        ui_box_row(stdout, " 0. 返回", 44);
-        ui_box_end(stdout, 44);
-        choice = ask_choice("请选择：", 0, 6);
+        choice = ui_menu_select(title, 44, rows, 7, "请选择：");
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
         if (choice == 6) {
@@ -305,24 +280,21 @@ Input handle_choice(int choice)
 
 Input menu(void)
 {
-    char *line = NULL;
-    size_t allocated = 0;
-    print_menu();
-    for (;;) {
-        int choice = -1;
-        char extra;
-        if (read_line(&line, &allocated) == 0) {
-            if (line != NULL) free(line);
-            return (Input){1, 0, 0};
-        }
-        if (line == NULL) return (Input){1, 0, 0};
-        if (sscanf(line, " %d %c", &choice, &extra) != 1) {
-            printf("\n请输入有效选项，或输入 0 退出。\n");
-            continue;
-        }
-        free(line);
-        return handle_choice(choice);
-    }
+    static const char *rows[] = {
+        " 1. 月度档案", " 2. 职工管理", " 3. 统计汇总",
+        " 4. 帮助", " 0. 退出"
+    };
+    char title[64];
+    int choice;
+    clrscr();
+    if (cur_month > 0)
+        snprintf(title, sizeof title, "企业员工薪资管理系统（%04d%02d）",
+                 cur_month / 100, cur_month % 100);
+    else snprintf(title, sizeof title, "企业员工薪资管理系统");
+    printf("\n");
+    choice = ui_menu_select(title, 44, rows, 5, "请选择：");
+    if (choice < 0) return (Input){1, 0, 0};
+    return handle_choice(choice);
 }
 
 /* ==================== 工资、个税与五险一金计算 ==================== */
@@ -860,13 +832,11 @@ Input display(void)
     if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 1, 0};
     for (;;) {
         int choice;
+        static const char *rows[] = {
+            " 1. 有效记录", " 2. 含已删除", " 0. 返回"
+        };
         clrscr();
-        ui_box_header(stdout, "显示列表", 44);
-        ui_box_row(stdout, " 1. 有效记录", 44);
-        ui_box_row(stdout, " 2. 含已删除", 44);
-        ui_box_row(stdout, " 0. 返回", 44);
-        ui_box_end(stdout, 44);
-        choice = ask_choice("请选择：", 0, 2);
+        choice = ui_menu_select("显示列表", 44, rows, 3, "请选择：");
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 1, 0};
         print_page(head, choice == 2);
@@ -956,12 +926,10 @@ Input del_record(void)
     print_single_record(p);
     if (p->deleted) {
         int box_width = ui_record_table_width() - 2;
-        ui_box_header(stdout, "已删除记录操作", box_width);
-        ui_box_row(stdout, " 1. 恢复", box_width);
-        ui_box_row(stdout, " 2. 永久删除", box_width);
-        ui_box_row(stdout, " 0. 返回", box_width);
-        ui_box_end(stdout, box_width);
-        action = ask_choice("请选择：", 0, 2);
+        static const char *rows[] = {
+            " 1. 恢复", " 2. 永久删除", " 0. 返回"
+        };
+        action = ui_menu_select("已删除记录操作", box_width, rows, 3, "请选择：");
         if (action < 0) return (Input){1, 0, 0};
         if (action == 0) return (Input){0, 1, 0};
         if (action == 1 && ask_yes_no("确认恢复")) {
@@ -1081,19 +1049,13 @@ static Input query_records(void)
         Node *p;
         Node **items;
         int total = 0, i;
+        static const char *rows[] = {
+            " 1. 编号", " 2. 实发区间", " 3. 应发区间", " 4. 姓名",
+            " 5. 部门", " 6. 职务", " 7. 备注", " 0. 返回"
+        };
         clrscr();
         printf("\n");
-        ui_box_header(stdout, "查询记录", 44);
-        ui_box_row(stdout, " 1. 编号", 44);
-        ui_box_row(stdout, " 2. 实发区间", 44);
-        ui_box_row(stdout, " 3. 应发区间", 44);
-        ui_box_row(stdout, " 4. 姓名", 44);
-        ui_box_row(stdout, " 5. 部门", 44);
-        ui_box_row(stdout, " 6. 职务", 44);
-        ui_box_row(stdout, " 7. 备注", 44);
-        ui_box_row(stdout, " 0. 返回", 44);
-        ui_box_end(stdout, 44);
-        chosen = ask_choice("查询方式（0 返回）：", 0, 7);
+        chosen = ui_menu_select("查询记录", 44, rows, 8, "查询方式（0 返回）：");
         if (chosen < 0) return (Input){1, 0, 0};
         if (chosen == 0) return (Input){0, 1, 0};
         if (head == NULL) {
@@ -1291,26 +1253,19 @@ void sort_nodes(int field, int descending)
 Input sort(void)
 {
     int field, direction, was_dirty;
+    static const char *field_rows[] = {
+        " 1. 编号", " 2. 姓名", " 3. 部门",
+        " 4. 应发工资", " 5. 实发工资", " 0. 返回"
+    };
+    static const char *dir_rows[] = { " 1. 升序", " 2. 降序" };
     clrscr();
     if (get_count() == 0) { printf("\n无记录，无可排序的职工。\n"); return (Input){0, 0, 0}; }
     printf("\n");
-    ui_box_header(stdout, "工资排序", 44);
-    ui_box_row(stdout, " 1. 编号", 44);
-    ui_box_row(stdout, " 2. 姓名", 44);
-    ui_box_row(stdout, " 3. 部门", 44);
-    ui_box_row(stdout, " 4. 应发工资", 44);
-    ui_box_row(stdout, " 5. 实发工资", 44);
-    ui_box_row(stdout, " 0. 返回", 44);
-    ui_box_end(stdout, 44);
-    field = ask_choice("请选择排序键：", 0, 5);
+    field = ui_menu_select("工资排序", 44, field_rows, 6, "请选择排序键：");
     if (field < 0) return (Input){1, 0, 0};
     if (field == 0) return (Input){0, 1, 0};
     clrscr();
-    ui_box_header(stdout, "排序方向", 44);
-    ui_box_row(stdout, " 1. 升序", 44);
-    ui_box_row(stdout, " 2. 降序", 44);
-    ui_box_end(stdout, 44);
-    direction = ask_choice("请选择方向：", 1, 2);
+    direction = ui_menu_select("排序方向", 44, dir_rows, 2, "请选择方向：");
     if (direction < 0) return (Input){1, 0, 0};
     was_dirty = dirty;
     sort_nodes(field, direction == 2);
@@ -1340,6 +1295,7 @@ Input help(void)
     ui_box_row(stdout, "6. 部门统计、应发分段、扣除合计和工资排序结果均保存在当月档案中。", 78);
     ui_box_row(stdout, "7. 汇总报表和工资条可输出到指定 UTF-8 文本文件，同名文件会被覆盖。", 78);
     ui_box_row(stdout, "8. 编译：在本目录执行 make，运行 ./salary；需要 C11 编译器与浮点库。", 78);
+    ui_box_row(stdout, "9. 菜单支持上下键选择、回车确认，也可直接输入数字选项。", 78);
     ui_box_end(stdout, 78);
     menu_pause();
     return (Input){0, 0, 0};
@@ -1464,14 +1420,12 @@ Input report_print(void)
     if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 1, 0};
     for (;;) {
         int choice;
+        static const char *rows[] = {
+            " 1. 汇总报表（当前屏显示）", " 2. 工资条写文件", " 0. 返回"
+        };
         clrscr();
         printf("\n");
-        ui_box_header(stdout, "汇总报表 / 工资条", 44);
-        ui_box_row(stdout, " 1. 汇总报表（当前屏显示）", 44);
-        ui_box_row(stdout, " 2. 工资条写文件", 44);
-        ui_box_row(stdout, " 0. 返回", 44);
-        ui_box_end(stdout, 44);
-        choice = ask_choice("请选择：", 0, 2);
+        choice = ui_menu_select("汇总报表 / 工资条", 44, rows, 3, "请选择：");
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
         if (choice == 1) {
@@ -1673,22 +1627,25 @@ static int read_history_month(void)
 {
     int months[120];
     int n, choice, i, ym;
-    char line[128];
+    char row_data[122][64];
+    const char *rows[122];
     n = collect_months(months, 120);
     if (n <= 0) return -1;
     printf("\n检测到已有档案月份：\n");
-    ui_box_header(stdout, "选择月份", 52);
     for (i = 0; i < n; ++i) {
-        snprintf(line, sizeof line, " %2d. %04d 年 %02d 月", i + 1,
+        snprintf(row_data[i], sizeof row_data[i], " %2d. %04d 年 %02d 月", i + 1,
                  months[i] / 100, months[i] % 100);
-        ui_box_row(stdout, line, 52);
+        rows[i] = row_data[i];
     }
-    if (cur_month > 0) ui_box_row(stdout, "  0. 保留当前月份", 52);
-    else ui_box_row(stdout, "  0. 不读取", 52);
-    snprintf(line, sizeof line, " %2d. 读取其他年月（若不存在则新建月份）", n + 1);
-    ui_box_row(stdout, line, 52);
-    ui_box_end(stdout, 52);
-    choice = ask_choice("请选择要读取的月份：", 0, n + 1);
+    if (cur_month > 0)
+        snprintf(row_data[n], sizeof row_data[n], "  0. 保留当前月份");
+    else
+        snprintf(row_data[n], sizeof row_data[n], "  0. 不读取");
+    rows[n] = row_data[n];
+    snprintf(row_data[n + 1], sizeof row_data[n + 1],
+             " %2d. 读取其他年月（若不存在则新建月份）", n + 1);
+    rows[n + 1] = row_data[n + 1];
+    choice = ui_menu_select("选择月份", 52, rows, n + 2, "请选择要读取的月份：");
     if (choice < 0) return -2;
     if (choice == 0) return -1;
     if (choice == n + 1) {
@@ -1801,20 +1758,17 @@ Input month_manage(void)
         int choice;
         Input result;
         char title[64];
+        static const char *rows[] = {
+            " 1. 列出所有月份数据", " 2. 跨月对比",
+            " 3. 汇总报表 / 工资条", " 4. 保存本月", " 0. 返回"
+        };
         clrscr();
         if (cur_month > 0)
             snprintf(title, sizeof title, "月度档案（当前 %04d%02d）",
                      cur_month / 100, cur_month % 100);
         else snprintf(title, sizeof title, "月度档案");
         printf("\n");
-        ui_box_header(stdout, title, 44);
-        ui_box_row(stdout, " 1. 列出所有月份数据", 44);
-        ui_box_row(stdout, " 2. 跨月对比", 44);
-        ui_box_row(stdout, " 3. 汇总报表 / 工资条", 44);
-        ui_box_row(stdout, " 4. 保存本月", 44);
-        ui_box_row(stdout, " 0. 返回", 44);
-        ui_box_end(stdout, 44);
-        choice = ask_choice("请选择：", 0, 4);
+        choice = ui_menu_select(title, 44, rows, 5, "请选择：");
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
         if (choice == 1) {
@@ -1836,10 +1790,8 @@ Input month_manage(void)
 
 /* ==================== 控制台输入校验与金额格式化 ==================== */
 
-#ifndef SALARY_TESTING
 #ifdef _WIN32
 #else
-#endif
 #endif
 
 void print_newline(void)
@@ -2221,6 +2173,286 @@ int ask_choice(const char *prompt, int low, int high)
     }
 }
 
+#define UI_KEY_UP 1001
+#define UI_KEY_DOWN 1002
+#define UI_KEY_ENTER 1003
+#define UI_KEY_BACKSPACE 1004
+#define UI_KEY_ESC 1005
+
+#ifdef _WIN32
+static WORD ui_menu_saved_attr;
+static int ui_menu_style_active = 0;
+static COORD ui_menu_origin;
+#else
+static struct termios ui_menu_saved_termios;
+static int ui_menu_raw_active = 0;
+#endif
+
+static int ui_stdin_is_tty(void)
+{
+#ifdef _WIN32
+    return _isatty(_fileno(stdin)) != 0;
+#else
+    return isatty(STDIN_FILENO) != 0;
+#endif
+}
+
+static int ui_raw_enter(void)
+{
+#ifndef _WIN32
+    struct termios now;
+    if (tcgetattr(STDIN_FILENO, &ui_menu_saved_termios) != 0) return 0;
+    now = ui_menu_saved_termios;
+    now.c_lflag &= (tcflag_t)~(ICANON | ECHO | ISIG);
+    now.c_cc[VMIN] = 1;
+    now.c_cc[VTIME] = 0;
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &now) != 0) return 0;
+    ui_menu_raw_active = 1;
+#endif
+    return 1;
+}
+
+static void ui_raw_leave(void)
+{
+#ifndef _WIN32
+    if (ui_menu_raw_active) {
+        tcsetattr(STDIN_FILENO, TCSANOW, &ui_menu_saved_termios);
+        ui_menu_raw_active = 0;
+    }
+#endif
+}
+
+static int ui_read_key(void)
+{
+#ifdef _WIN32
+    int c = _getch();
+    if (c == 0 || c == 0xE0) {
+        int ext = _getch();
+        if (ext == 72) return UI_KEY_UP;
+        if (ext == 80) return UI_KEY_DOWN;
+        return 0;
+    }
+    if (c == 13 || c == 10) return UI_KEY_ENTER;
+    if (c == 8 || c == 127) return UI_KEY_BACKSPACE;
+    if (c == 27) return UI_KEY_ESC;
+    if (c == 3 || c == 4) return -1;
+    if (c >= '0' && c <= '9') return c;
+    return 0;
+#else
+    unsigned char c;
+    ssize_t n;
+    n = read(STDIN_FILENO, &c, 1);
+    if (n <= 0) return -1;
+    if (c == '\r' || c == '\n') return UI_KEY_ENTER;
+    if (c == 8 || c == 127) return UI_KEY_BACKSPACE;
+    if (c == 3 || c == 4) return -1;
+    if (c == 27) {
+        fd_set set;
+        struct timeval tv;
+        unsigned char seq[2];
+        FD_ZERO(&set);
+        FD_SET(STDIN_FILENO, &set);
+        tv.tv_sec = 0;
+        tv.tv_usec = 50000;
+        if (select(STDIN_FILENO + 1, &set, NULL, NULL, &tv) <= 0) return UI_KEY_ESC;
+        if (read(STDIN_FILENO, &seq[0], 1) != 1) return UI_KEY_ESC;
+        if (seq[0] != '[' && seq[0] != 'O') return UI_KEY_ESC;
+        if (select(STDIN_FILENO + 1, &set, NULL, NULL, &tv) <= 0) return UI_KEY_ESC;
+        if (read(STDIN_FILENO, &seq[1], 1) != 1) return UI_KEY_ESC;
+        if (seq[1] == 'A') return UI_KEY_UP;
+        if (seq[1] == 'B') return UI_KEY_DOWN;
+        return 0;
+    }
+    if (c >= '0' && c <= '9') return (int)c;
+    return 0;
+#endif
+}
+
+static void ui_menu_style_on(void)
+{
+#ifdef _WIN32
+    HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if (GetConsoleScreenBufferInfo(h, &info)) {
+        ui_menu_saved_attr = info.wAttributes;
+        SetConsoleTextAttribute(h, (WORD)(BACKGROUND_BLUE | FOREGROUND_RED
+                                           | FOREGROUND_GREEN | FOREGROUND_INTENSITY));
+        ui_menu_style_active = 1;
+    }
+#else
+    fputs("\033[7m", stdout);
+#endif
+}
+
+static void ui_menu_style_off(void)
+{
+#ifdef _WIN32
+    if (ui_menu_style_active) {
+        SetConsoleTextAttribute(GetStdHandle(STD_OUTPUT_HANDLE), ui_menu_saved_attr);
+        ui_menu_style_active = 0;
+    }
+#else
+    fputs("\033[0m", stdout);
+#endif
+}
+
+static void ui_menu_draw_row(const char *text, int width, int selected)
+{
+    if (selected) {
+        ui_menu_style_on();
+        fputs("│ ", stdout);
+        ui_text_cell(stdout, text, width - 2);
+        fputs(" │", stdout);
+        ui_menu_style_off();
+        fputc('\n', stdout);
+    } else {
+        ui_box_row(stdout, text, width);
+    }
+}
+
+static void ui_menu_remember_origin(void)
+{
+#ifdef _WIN32
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if (GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info))
+        ui_menu_origin = info.dwCursorPosition;
+#endif
+}
+
+static void ui_menu_rewind(int lines)
+{
+#ifdef _WIN32
+    (void)lines;
+    SetConsoleCursorPosition(GetStdHandle(STD_OUTPUT_HANDLE), ui_menu_origin);
+#else
+    printf("\033[%dA\r", lines);
+#endif
+}
+
+static void ui_menu_draw(const char *title, int width, const char *rows[],
+                         int row_count, int selected, const char *prompt)
+{
+    int i;
+    ui_box_header(stdout, title, width);
+    for (i = 0; i < row_count; ++i)
+        ui_menu_draw_row(rows[i], width, i == selected);
+    ui_box_end(stdout, width);
+    fputs(prompt, stdout);
+    fflush(stdout);
+}
+
+static int ui_menu_find_value(const char *rows[], int row_count, long value)
+{
+    int i;
+    for (i = 0; i < row_count; ++i) {
+        int v;
+        if (sscanf(rows[i], " %d", &v) == 1 && v == value) return i;
+    }
+    return -1;
+}
+
+int ui_menu_select(const char *title, int width, const char *rows[],
+                   int row_count, const char *prompt)
+{
+    int selected = 0;
+    int low = INT_MAX, high = INT_MIN;
+    int i;
+    if (rows == NULL || row_count <= 0) return -1;
+    for (i = 0; i < row_count; ++i) {
+        int v;
+        if (sscanf(rows[i], " %d", &v) == 1) {
+            if (v < low) low = v;
+            if (v > high) high = v;
+        }
+    }
+    if (low > high) return -1;
+    selected = 0;
+    if (!ui_stdin_is_tty() || !ui_raw_enter()) {
+        ui_box_header(stdout, title, width);
+        for (i = 0; i < row_count; ++i) ui_box_row(stdout, rows[i], width);
+        ui_box_end(stdout, width);
+        fflush(stdout);
+        return ask_choice(prompt, low, high);
+    }
+    {
+        char digits[16];
+        size_t digit_count = 0;
+        int result = -1;
+        int done = 0;
+        digits[0] = '\0';
+        ui_menu_remember_origin();
+        ui_menu_draw(title, width, rows, row_count, selected, prompt);
+        while (!done) {
+            int key = ui_read_key();
+            if (key == -1) break;
+            if (key == UI_KEY_UP) {
+                selected = (selected + row_count - 1) % row_count;
+                digit_count = 0;
+                digits[0] = '\0';
+                ui_menu_rewind(row_count + 4);
+                ui_menu_draw(title, width, rows, row_count, selected, prompt);
+            } else if (key == UI_KEY_DOWN) {
+                selected = (selected + 1) % row_count;
+                digit_count = 0;
+                digits[0] = '\0';
+                ui_menu_rewind(row_count + 4);
+                ui_menu_draw(title, width, rows, row_count, selected, prompt);
+            } else if (key >= '0' && key <= '9') {
+                int found;
+                if (digit_count + 1 < sizeof digits) {
+                    digits[digit_count++] = (char)key;
+                    digits[digit_count] = '\0';
+                } else {
+                    digit_count = 0;
+                    digits[0] = '\0';
+                }
+                found = ui_menu_find_value(rows, row_count, strtol(digits, NULL, 10));
+                if (found >= 0) {
+                    selected = found;
+                    ui_menu_rewind(row_count + 4);
+                    ui_menu_draw(title, width, rows, row_count, selected, prompt);
+                }
+            } else if (key == UI_KEY_BACKSPACE) {
+                int found;
+                if (digit_count > 0) --digit_count;
+                digits[digit_count] = '\0';
+                found = digit_count > 0 ? ui_menu_find_value(rows, row_count, strtol(digits, NULL, 10))
+                                        : selected;
+                if (found >= 0) selected = found;
+                ui_menu_rewind(row_count + 4);
+                ui_menu_draw(title, width, rows, row_count, selected, prompt);
+            } else if (key == UI_KEY_ESC) {
+                if (digit_count > 0) {
+                    digit_count = 0;
+                    digits[0] = '\0';
+                    ui_menu_rewind(row_count + 4);
+                    ui_menu_draw(title, width, rows, row_count, selected, prompt);
+                }
+            } else if (key == UI_KEY_ENTER) {
+                int found = -1;
+                if (digit_count > 0)
+                    found = ui_menu_find_value(rows, row_count, strtol(digits, NULL, 10));
+                else
+                    found = selected;
+                if (found >= 0 && sscanf(rows[found], " %d", &result) == 1) {
+                    done = 1;
+                } else {
+                    fputc('\a', stdout);
+                    fflush(stdout);
+                    digit_count = 0;
+                    digits[0] = '\0';
+                    ui_menu_rewind(row_count + 4);
+                    ui_menu_draw(title, width, rows, row_count, selected, prompt);
+                }
+            }
+        }
+        ui_raw_leave();
+        fputc('\n', stdout);
+        fflush(stdout);
+        return result;
+    }
+}
+
 int ask_int(const char *prompt, long low, long high, long *out)
 {
     char *line = NULL;
@@ -2511,17 +2743,14 @@ Input statistics(void)
         int buckets[5] = {0, 0, 0, 0, 0};
         long total = get_count();
         Node *p;
+        static const char *rows[] = {
+            " 1. 部门统计", " 2. 应发分段", " 3. 扣除合计",
+            " 4. 工资排序", " 0. 返回"
+        };
         clrscr();
         if (total == 0) { printf("\n无记录，无法统计。\n"); menu_pause(); return (Input){0, 0, 0}; }
         printf("\n");
-        ui_box_header(stdout, "统计汇总", 44);
-        ui_box_row(stdout, " 1. 部门统计", 44);
-        ui_box_row(stdout, " 2. 应发分段", 44);
-        ui_box_row(stdout, " 3. 扣除合计", 44);
-        ui_box_row(stdout, " 4. 工资排序", 44);
-        ui_box_row(stdout, " 0. 返回", 44);
-        ui_box_end(stdout, 44);
-        choice = ask_choice("请选择统计类型：", 0, 4);
+        choice = ui_menu_select("统计汇总", 44, rows, 5, "请选择统计类型：");
         if (choice < 0) return (Input){1, 0, 0};
         if (choice == 0) return (Input){0, 0, 0};
         if (choice == 4) {
