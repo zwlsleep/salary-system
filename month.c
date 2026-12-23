@@ -1,0 +1,377 @@
+﻿#include "salary.h"
+#include "ui.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dirent.h>
+#endif
+
+/* ==================== 月度档案、历史月份读取与月份数据汇总 ==================== */
+
+#ifdef _WIN32
+#else
+#endif
+
+int month_filename(int month, char *out, size_t size)
+{
+    int y = month / 100;
+    int m = month % 100;
+    if (month <= 0 || y < 1900 || y > 9999 || m < 1 || m > 12
+        || snprintf(out, size, "sal_%04d%02d.dat", y, m) >= (int)size) return 0;
+    return 1;
+}
+
+int month_exists(int month)
+{
+    char path[64];
+    FILE *f;
+    if (!month_filename(month, path, sizeof path)) return 0;
+    f = fopen(path, "rb");
+    if (f == NULL) return 0;
+    fclose(f);
+    return 1;
+}
+
+static int exists_on_disk(const char *file)
+{
+    FILE *input;
+    errno = 0;
+    input = fopen(file, "rb");
+    if (input != NULL) {
+        fclose(input);
+        return 1;
+    }
+    return errno != ENOENT;
+}
+
+int open_period(int month)
+{
+    char file[64];
+    Node *first = NULL;
+    Node *last = NULL;
+    Node *scan;
+    long loaded = 0;
+    int result;
+    if (!month_filename(month, file, sizeof file)) return 1;
+    result = load_month(file, &first, &last);
+    if (result != 0) {
+        if (result == -2) printf("档案 %s 不存在或不可读。\n", file);
+        else if (result == -3) printf("档案 %s 已损坏，未切换月份。\n", file);
+        else printf("无法加载档案（文件或内存错误）。\n");
+        return result == -2 ? 2 : 1;
+    }
+    for (scan = first; scan != NULL; scan = scan->next) ++loaded;
+    free_list(head);
+    head = first;
+    tail = last;
+    cur_month = month;
+    count = loaded;
+    dirty = 0;
+    return 0;
+}
+
+static void open_or_create_period(int ym)
+{
+    char file[64];
+    int result;
+    if (!month_filename(ym, file, sizeof file)) return;
+    if (!exists_on_disk(file)) {
+        if (save_month(file, NULL) != 0) {
+            printf("无法新建该月份。\n");
+            return;
+        }
+        free_list(head);
+        head = tail = NULL;
+        count = 0;
+        cur_month = ym;
+        dirty = 0;
+        printf("该月份不存在，已新建并打开空档案 %s。\n", file);
+        return;
+    }
+    result = open_period(ym);
+    if (result == 0) {
+        long active = 0, removed = 0;
+        Node *p;
+        for (p = head; p != NULL; p = p->next) {
+            if (p->deleted) ++removed;
+            else ++active;
+        }
+        printf("已打开 %04d 年 %02d 月，有效记录 %ld，逻辑删除记录 %ld。\n",
+               ym / 100, ym % 100, active, removed);
+    }
+}
+
+int ensure_month_open(void)
+{
+    int ym;
+    if (cur_month > 0) return 1;
+    if (!ask_period("当前未打开月份，请输入要打开或新建的年月（YYYY MM，不存在则新建，0 取消）：", &ym)) return 0;
+    if (ym == 0) return 0;
+    open_or_create_period(ym);
+    return cur_month > 0;
+}
+
+static int switch_month(int ym)
+{
+    int ans;
+    if (dirty && cur_month > 0 && cur_month != ym) {
+        ans = ask_choice("切换会放弃当前未保存的更改。(y=切换，n=取消，0=退出)：", 0, 1);
+        if (ans == 0) return signed_out_with_changes() ? 1 : -1;
+        if (ans <= 0) return -1;
+    }
+    open_or_create_period(ym);
+    return 0;
+}
+
+int choose_month(void)
+{
+    int ym;
+    clrscr();
+    if (!ask_period("要打开或新建的年月（YYYY MM，不存在则新建，0 取消）：", &ym)) return -1;
+    if (ym == 0) return -1;
+    return switch_month(ym);
+}
+
+static int parse_archive_name(const char *name)
+{
+    char expected[64];
+    int i, ym = 0;
+    if (strlen(name) != 14) return 0;
+    if (strncmp(name, "sal_", 4) != 0 || strcmp(name + 10, ".dat") != 0) return 0;
+    for (i = 4; i < 10; ++i) {
+        if (name[i] < '0' || name[i] > '9') return 0;
+        ym = ym * 10 + (name[i] - '0');
+    }
+    if (!month_filename(ym, expected, sizeof expected)) return 0;
+    return strcmp(expected, name) == 0 ? ym : 0;
+}
+
+static void add_month(int *months, int *count, int limit, int ym)
+{
+    int i;
+    if (ym <= 0 || *count >= limit) return;
+    for (i = 0; i < *count; ++i) if (months[i] == ym) return;
+    months[(*count)++] = ym;
+}
+
+#ifdef _WIN32
+static void add_month_wide(int *months, int *count, int limit, const wchar_t *name)
+{
+    char ascii[32];
+    size_t k = 0;
+    while (name[k] != L'\0') {
+        if (k + 1 >= sizeof ascii || name[k] > 127) return;
+        ascii[k] = (char)name[k];
+        ++k;
+    }
+    ascii[k] = '\0';
+    add_month(months, count, limit, parse_archive_name(ascii));
+}
+#endif
+
+static int collect_months(int *months, int limit)
+{
+    int n = 0;
+    int i, j;
+#ifdef _WIN32
+    WIN32_FIND_DATAW data;
+    HANDLE handle;
+    handle = FindFirstFileW(L"sal_*.dat", &data);
+    if (handle == INVALID_HANDLE_VALUE) return 0;
+    do {
+        add_month_wide(months, &n, limit, data.cFileName);
+    } while (FindNextFileW(handle, &data));
+    FindClose(handle);
+#else
+    DIR *dir;
+    struct dirent *entry;
+    dir = opendir(".");
+    if (dir == NULL) return 0;
+    while ((entry = readdir(dir)) != NULL)
+        add_month(months, &n, limit, parse_archive_name(entry->d_name));
+    closedir(dir);
+#endif
+    for (i = 1; i < n; ++i) {
+        int value = months[i];
+        j = i - 1;
+        while (j >= 0 && months[j] > value) {
+            months[j + 1] = months[j];
+            --j;
+        }
+        months[j + 1] = value;
+    }
+    return n;
+}
+
+/* 0 已读取, 1 退出, -1 取消/保留, -2 EOF */
+static int read_history_month(void)
+{
+    int months[120];
+    int n, choice, i, ym;
+    char row_data[122][64];
+    const char *rows[122];
+    n = collect_months(months, 120);
+    if (n <= 0) return -1;
+    printf("\n检测到已有档案月份：\n");
+    for (i = 0; i < n; ++i) {
+        snprintf(row_data[i], sizeof row_data[i], " %2d. %04d 年 %02d 月", i + 1,
+                 months[i] / 100, months[i] % 100);
+        rows[i] = row_data[i];
+    }
+    if (cur_month > 0)
+        snprintf(row_data[n], sizeof row_data[n], "  0. 保留当前月份");
+    else
+        snprintf(row_data[n], sizeof row_data[n], "  0. 不读取");
+    rows[n] = row_data[n];
+    snprintf(row_data[n + 1], sizeof row_data[n + 1],
+             " %2d. 读取其他年月（若不存在则新建月份）", n + 1);
+    rows[n + 1] = row_data[n + 1];
+    choice = ui_menu_select("选择月份", 52, rows, n + 2, "请选择要读取的月份：");
+    if (choice < 0) return -2;
+    if (choice == 0) return -1;
+    if (choice == n + 1) {
+        if (!ask_period("要读取的年月（YYYY MM，0 取消）：", &ym)) return -2;
+        if (ym == 0) return -1;
+        return switch_month(ym);
+    }
+    return switch_month(months[choice - 1]);
+}
+
+static void list_all_months(void)
+{
+    static const int widths[6] = { 8, 8, 8, 14, 14, 14 };
+    static const char *heads[6] = {
+        "月份", "有效人数", "已删记录", "应发合计", "扣除合计", "实发合计"
+    };
+    int months[120];
+    int n = collect_months(months, 120);
+    int i, j;
+    char (*row_data)[6][32];
+    const char **cells;
+    if (n <= 0) { clrscr(); printf("\n暂无任何月份档案。\n"); menu_pause(); return; }
+    row_data = malloc((size_t)n * sizeof *row_data);
+    cells = malloc((size_t)n * 6 * sizeof *cells);
+    if (row_data == NULL || cells == NULL) {
+        clrscr();
+        printf("内存不足，无法汇总月份数据。\n");
+        free(row_data);
+        free(cells);
+        menu_pause();
+        return;
+    }
+    for (i = 0; i < n; ++i) {
+        char file[64];
+        Node *mhead = NULL, *mtail = NULL, *p;
+        long active = 0, deleted = 0;
+        long long gross_c = 0, deduct_c = 0, net_c = 0;
+        snprintf(row_data[i][0], sizeof row_data[i][0], "%04d-%02d",
+                 months[i] / 100, months[i] % 100);
+        if (!month_filename(months[i], file, sizeof file)
+            || load_month(file, &mhead, &mtail) != 0) {
+            snprintf(row_data[i][1], sizeof row_data[i][1], "读取失败");
+            snprintf(row_data[i][2], sizeof row_data[i][2], "--");
+            snprintf(row_data[i][3], sizeof row_data[i][3], "--");
+            snprintf(row_data[i][4], sizeof row_data[i][4], "--");
+            snprintf(row_data[i][5], sizeof row_data[i][5], "--");
+            for (j = 0; j < 6; ++j) cells[i * 6 + j] = row_data[i][j];
+            free_list(mhead);
+            continue;
+        }
+        for (p = mhead; p != NULL; p = p->next) {
+            if (p->deleted) { ++deleted; continue; }
+            ++active;
+            gross_c += money_to_cents(p->gross);
+            deduct_c += money_to_cents(p->total_deduct);
+            net_c += money_to_cents(p->net);
+        }
+        snprintf(row_data[i][1], sizeof row_data[i][1], "%ld", active);
+        snprintf(row_data[i][2], sizeof row_data[i][2], "%ld", deleted);
+        snprintf(row_data[i][3], sizeof row_data[i][3], "%.2f", money_from_cents(gross_c));
+        snprintf(row_data[i][4], sizeof row_data[i][4], "%.2f", money_from_cents(deduct_c));
+        snprintf(row_data[i][5], sizeof row_data[i][5], "%.2f", money_from_cents(net_c));
+        for (j = 0; j < 6; ++j) cells[i * 6 + j] = row_data[i][j];
+        free_list(mhead);
+    }
+    ui_browse_rows("所有月份数据", NULL, NULL, heads, widths, 6, cells, n);
+    free(cells);
+    free(row_data);
+}
+
+int save_current(void)
+{
+    char file[64];
+    if (!month_filename(cur_month, file, sizeof file)) {
+        printf("请先新建或打开月份。\n");
+        return 1;
+    }
+    if (save_month(file, head) == 0) {
+        dirty = 0;
+        printf("已保存到 %s。\n", file);
+        return 0;
+    }
+    printf("保存失败，原档案保持不变。\n");
+    return 1;
+}
+
+int signed_out_with_changes(void)
+{
+    Input a = warn_exit();
+    if (a.end_of_input) return 1;
+    if (a.signed_out) {
+        free_list(head);
+        head = tail = NULL;
+        count = 0;
+        cur_month = 0;
+        dirty = 0;
+        return 1;
+    }
+    return 0;
+}
+
+Input month_manage(void)
+{
+    int pick;
+    clrscr();
+    pick = read_history_month();
+    if (pick == -2) return (Input){1, 0, 0};
+    if (pick == 1) return (Input){0, 0, 1};
+    for (;;) {
+        int choice;
+        Input result;
+        char title[64];
+        static const char *rows[] = {
+            " 1. 列出所有月份数据", " 2. 跨月对比",
+            " 3. 汇总报表 / 工资条", " 4. 保存本月", " 0. 返回"
+        };
+        clrscr();
+        if (cur_month > 0)
+            snprintf(title, sizeof title, "月度档案（当前 %04d%02d）",
+                     cur_month / 100, cur_month % 100);
+        else snprintf(title, sizeof title, "月度档案");
+        printf("\n");
+        choice = ui_menu_select(title, 44, rows, 5, "请选择：");
+        if (choice < 0) return (Input){1, 0, 0};
+        if (choice == 0) return (Input){0, 0, 0};
+        if (choice == 1) {
+            list_all_months();
+            result = (Input){0, 0, 0};
+        }
+        else if (choice == 2) result = month_compare();
+        else if (choice == 3) result = report_print();
+        else {
+            if (cur_month <= 0 && !ensure_month_open()) continue;
+            save_current();
+            result = (Input){0, 0, 0};
+        }
+        if (result.end_of_input || result.signed_out) return result;
+        if (result.input_error) continue;
+        if (choice == 4) menu_pause();
+    }
+}
+
