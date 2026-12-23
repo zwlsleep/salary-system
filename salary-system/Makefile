@@ -1,5 +1,5 @@
 CC ?= cc
-CFLAGS ?= -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Wpedantic
+CFLAGS ?= -std=c11 -D_POSIX_C_SOURCE=200809L -DSALARY_SEPARATE -Wall -Wextra -Wpedantic
 LDLIBS ?= -lm
 SRCS := main.c calc.c storage.c employee.c month.c report.c ui.c menu.c
 HEADERS := salary.h ui.h

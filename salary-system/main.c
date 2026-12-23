@@ -150,3 +150,18 @@ Input help(void)
     return (Input){0, 0, 0};
 }
 
+
+/*
+ * 单独编译 main.c（如 IDE 直接“运行当前文件”）时自动并入其余模块；
+ * Makefile 与 build 脚本分离编译全部 .c 时定义 SALARY_SEPARATE 跳过此块。
+ */
+#ifndef SALARY_SEPARATE
+#include "calc.c"
+#include "storage.c"
+#include "employee.c"
+#include "month.c"
+#include "report.c"
+#include "ui.c"
+#include "menu.c"
+#endif
+
