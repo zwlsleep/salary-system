@@ -107,7 +107,8 @@ class SalaryCli(unittest.TestCase):
 
     def test_direct_open_or_create_at_operation_entry(self):
         out=self.go("2","1","1","2026 12",100001,"张三","研发","工程师",10000,0,0,0,"","y","","0","0")
-        self.assertIn("读取其他年月（若不存在则新建月份）",out)
+        self.assertIn("新建月份",out)
+        self.assertNotIn("读取其他年月",out)
         self.assertIn("已新建并打开空档案 sal_202612.dat",out)
         self.assertIn("新增完成",out)
         self.assertTrue((self.here/"sal_202612.dat").exists())
@@ -182,7 +183,7 @@ class SalaryCli(unittest.TestCase):
 
     def test_direct_compare_and_report_without_preopen(self):
         out=self.go("1","0","2","1","2026 01","1","2025 12","","0","0")
-        self.assertIn("读取其他年月（若不存在则新建月份）",out)
+        self.assertIn("新建月份",out)
         self.assertIn("已新建并打开空档案 sal_202601.dat",out)
         self.assertIn("请选择要对比的月份",out)
         self.assertIn("本月 202601 对比历史 202512",out)
