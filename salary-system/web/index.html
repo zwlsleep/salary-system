@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>企业员工薪资管理系统</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23257de0'/%3E%3Ctext x='32' y='44' font-size='36' text-anchor='middle' fill='white' font-family='Arial'%3E%C2%A5%3C/text%3E%3C/svg%3E">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("salary-theme");
+        if (saved === "dark" || saved === "light") {
+          document.documentElement.dataset.theme = saved;
+        } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+          document.documentElement.dataset.theme = "dark";
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="loading-bar" id="loadingBar" aria-hidden="true"></div>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">¥</div>
+        <div class="brand-text">
+          <h1>薪资管理</h1>
+          <p>Salary Desk</p>
+        </div>
+      </div>
+
+      <div class="sidebar-heading">
+        <span>月份档案</span>
+        <span class="count-pill" id="monthCount">0</span>
+      </div>
+      <nav class="month-list" id="monthList" aria-label="月份档案"></nav>
+      <button class="btn sidebar-create" id="newMonthBtn" type="button">
+        <span class="btn-plus">＋</span> 新建 / 打开月份
+      </button>
+      <div class="sidebar-footer">
+        <span class="live-dot"></span> 本地档案 · sal_YYYYMM.dat
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <p class="eyebrow">当前账期</p>
+          <div class="title-row">
+            <h2 id="currentMonthTitle">未选择月份</h2>
+            <span class="badge badge-idle" id="saveBadge">● 未打开档案</span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-ghost" id="themeToggle" type="button" title="切换明暗主题">🌙 深色</button>
+          <button class="btn btn-ghost" id="helpBtn" type="button">使用说明</button>
+          <button class="btn btn-ghost" id="saveBtn" type="button">保存本月</button>
+        </div>
+      </header>
+
+      <section class="stats-grid" aria-label="本月概览">
+        <article class="stat-card accent-blue">
+          <div class="stat-top">
+            <span class="stat-label">有效人数</span>
+            <span class="stat-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            </span>
+          </div>
+          <div class="stat-value" id="statActive">—</div>
+          <div class="stat-sub" id="subActive">尚未打开月份</div>
+        </article>
+        <article class="stat-card accent-green">
+          <div class="stat-top">
+            <span class="stat-label">应发合计</span>
+            <span class="stat-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            </span>
+          </div>
+          <div class="stat-value" id="statGross">—</div>
+          <div class="stat-sub" id="subGross">本月有效记录</div>
+        </article>
+        <article class="stat-card accent-orange">
+          <div class="stat-top">
+            <span class="stat-label">扣除合计</span>
+            <span class="stat-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></svg>
+            </span>
+          </div>
+          <div class="stat-value" id="statDeduct">—</div>
+          <div class="stat-sub" id="subDeduct">五险一金与个税</div>
+        </article>
+        <article class="stat-card accent-violet">
+          <div class="stat-top">
+            <span class="stat-label">实发合计</span>
+            <span class="stat-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/><path d="M6 15h4"/></svg>
+            </span>
+          </div>
+          <div class="stat-value" id="statNet">—</div>
+          <div class="stat-sub" id="subNet">本月实发金额</div>
+        </article>
+        <article class="stat-card accent-red">
+          <div class="stat-top">
+            <span class="stat-label">个税合计</span>
+            <span class="stat-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5 5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/></svg>
+            </span>
+          </div>
+          <div class="stat-value" id="statTax">—</div>
+          <div class="stat-sub" id="subTax">累计预扣个税</div>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="tabs" role="tablist" aria-label="功能分页">
+          <button class="tab is-active" data-tab="employees" role="tab" aria-selected="true" type="button">职工管理</button>
+          <button class="tab" data-tab="stats" role="tab" aria-selected="false" type="button">统计分析</button>
+          <button class="tab" data-tab="compare" role="tab" aria-selected="false" type="button">跨月对比</button>
+          <div class="tabs-meta"><span id="recordCount">共 0 条</span></div>
+        </div>
+
+        <div class="tab-panel is-active" id="tab-employees" role="tabpanel">
+          <div class="toolbar">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="searchInput" type="search" placeholder="搜索编号、姓名、部门、职务、备注" autocomplete="off" aria-label="搜索职工">
+            </div>
+            <label class="check">
+              <input id="showDeleted" type="checkbox">
+              <span class="check-box" aria-hidden="true"></span>
+              <span>显示已删除</span>
+            </label>
+            <button id="clearFilter" class="btn btn-soft" type="button">清空筛选</button>
+            <div class="toolbar-spacer"></div>
+            <button id="addBtn" class="btn btn-primary" type="button">＋ 新增职工</button>
+            <button id="editBtn" class="btn btn-soft" type="button" disabled>修改</button>
+            <button id="deleteBtn" class="btn btn-danger" type="button" disabled>删除记录</button>
+          </div>
+
+          <div class="toolbar toolbar-sub">
+            <div class="sort-group">
+              <span class="toolbar-label">排序</span>
+              <select id="sortField" class="select" aria-label="排序字段">
+                <option value="1">编号</option>
+                <option value="2">姓名</option>
+                <option value="3">部门</option>
+                <option value="4" selected>应发工资</option>
+                <option value="5">实发工资</option>
+              </select>
+              <select id="sortDir" class="select" aria-label="排序方向">
+                <option value="asc">升序</option>
+                <option value="desc" selected>降序</option>
+              </select>
+              <button id="sortBtn" class="btn btn-soft" type="button">应用排序</button>
+            </div>
+            <div class="toolbar-spacer"></div>
+            <button id="exportSummary" class="btn btn-soft" type="button">导出汇总报表</button>
+            <button id="exportPayslip" class="btn btn-soft" type="button">导出工资条</button>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table records-table" id="recordsTable">
+              <thead>
+                <tr>
+                  <th>编号</th>
+                  <th>姓名</th>
+                  <th>部门</th>
+                  <th>职务</th>
+                  <th class="num">应发</th>
+                  <th class="num">公积金</th>
+                  <th class="num">养老</th>
+                  <th class="num">医疗</th>
+                  <th class="num">失业</th>
+                  <th class="num">个税</th>
+                  <th class="num">扣除</th>
+                  <th class="num">实发</th>
+                  <th>状态</th>
+                </tr>
+              </thead>
+              <tbody id="recordsBody"></tbody>
+            </table>
+            <div class="empty-state hidden" id="recordsEmpty"></div>
+          </div>
+          <p class="hint">双击有效记录可修改；金额单位：元；每次增删改与排序确认后立即写入当前月份档案。</p>
+        </div>
+
+        <div class="tab-panel" id="tab-stats" role="tabpanel">
+          <div class="stats-layout">
+            <article class="info-card dept-card">
+              <div class="card-heading">
+                <div>
+                  <h3>部门统计</h3>
+                  <p>按部门汇总平均应发与平均实发</p>
+                </div>
+              </div>
+              <div class="table-wrap table-wrap-inner">
+                <table class="data-table compact-table" id="deptTable">
+                  <thead>
+                    <tr><th>部门</th><th class="num">人数</th><th class="num">平均应发</th><th class="num">平均实发</th></tr>
+                  </thead>
+                  <tbody id="deptBody"></tbody>
+                </table>
+                <div class="empty-state small hidden" id="deptEmpty">暂无部门统计数据</div>
+              </div>
+            </article>
+
+            <article class="info-card">
+              <div class="card-heading">
+                <div>
+                  <h3>扣除合计</h3>
+                  <p>有效记录各项金额（元）</p>
+                </div>
+              </div>
+              <div class="bar-list" id="deductionList"></div>
+            </article>
+
+            <article class="info-card">
+              <div class="card-heading">
+                <div>
+                  <h3>应发分段</h3>
+                  <p>各区间人数与占比</p>
+                </div>
+              </div>
+              <div class="bar-list" id="bucketList"></div>
+            </article>
+          </div>
+          <p class="hint">统计范围：当前月份有效记录（不含已逻辑删除记录）。</p>
+        </div>
+
+        <div class="tab-panel" id="tab-compare" role="tabpanel">
+          <div class="compare-bar">
+            <label class="inline-field" for="compareSelect">
+              <span>对比月份</span>
+              <select id="compareSelect" class="select"></select>
+            </label>
+            <button id="compareBtn" class="btn btn-primary" type="button">开始对比</button>
+            <span id="compareInfo" class="compare-info">选择另一个已有月份，查看应发与实发差异。</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table compare-table" id="compareTable">
+              <thead>
+                <tr>
+                  <th>编号</th>
+                  <th>姓名</th>
+                  <th class="num">应发（早）</th>
+                  <th class="num">应发（晚）</th>
+                  <th class="num">应发差</th>
+                  <th class="num">实发（早）</th>
+                  <th class="num">实发（晚）</th>
+                  <th class="num">实发差</th>
+                  <th>说明</th>
+                </tr>
+              </thead>
+              <tbody id="compareBody"></tbody>
+            </table>
+            <div class="empty-state" id="compareEmpty">选择另一个月份后点击「开始对比」。</div>
+          </div>
+          <p class="hint">较早月份在左，差值 = 较晚月份 - 较早月份；仅在一个月份出现的记录会在「说明」列标注。</p>
+        </div>
+      </section>
+
+      <footer class="statusbar">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="footerStatus">正在连接本地服务…</span>
+      </footer>
+    </main>
+  </div>
+
+  <div class="modal-backdrop hidden" id="recordModal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="recordModalTitle">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow" id="recordModalKicker">职工档案</p>
+          <h3 id="recordModalTitle">新增职工</h3>
+        </div>
+        <button class="icon-btn" id="recordModalClose" type="button" aria-label="关闭">✕</button>
+      </div>
+      <form id="recordForm" novalidate>
+        <div class="form-grid">
+          <label class="field">
+            <span>编号 <em>*</em></span>
+            <input id="fId" name="emp_id" type="text" inputmode="numeric" maxlength="6" placeholder="6 位数字，如 100001" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>姓名 <em>*</em></span>
+            <input id="fName" name="name" type="text" maxlength="20" placeholder="如：张三" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>部门 <em>*</em></span>
+            <input id="fDept" name="dept" type="text" maxlength="20" placeholder="如：技术部" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>职务 <em>*</em></span>
+            <input id="fTitle" name="title" type="text" maxlength="20" placeholder="如：工程师" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>基本工资（元） <em>*</em></span>
+            <input id="fBase" name="base_pay" type="number" step="0.01" min="0" max="100000000" placeholder="0.00">
+          </label>
+          <label class="field">
+            <span>岗位津贴（元） <em>*</em></span>
+            <input id="fPost" name="post_allow" type="number" step="0.01" min="0" max="100000000" placeholder="0.00">
+          </label>
+          <label class="field">
+            <span>其他补贴（元） <em>*</em></span>
+            <input id="fOther" name="other_allow" type="number" step="0.01" min="0" max="100000000" placeholder="0.00">
+          </label>
+          <label class="field">
+            <span>奖金（元） <em>*</em></span>
+            <input id="fBonus" name="bonus" type="number" step="0.01" min="0" max="100000000" placeholder="0.00">
+          </label>
+          <label class="field field-full">
+            <span>备注</span>
+            <input id="fRemark" name="remark" type="text" maxlength="63" placeholder="选填，最多 63 字节" autocomplete="off">
+          </label>
+        </div>
+        <div class="form-note">保存后系统将自动计算应发工资、五险一金、个税与实发工资，并立即写入当前月份档案。</div>
+        <div class="form-error hidden" id="formError" role="alert"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-soft" id="recordCancel">取消</button>
+          <button type="submit" class="btn btn-primary" id="recordSubmit">确定保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="dialogModal">
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
+      <div class="modal-header">
+        <h3 id="dialogTitle"></h3>
+        <button class="icon-btn" id="dialogClose" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div class="dialog-body" id="dialogBody"></div>
+      <div class="modal-actions" id="dialogActions"></div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

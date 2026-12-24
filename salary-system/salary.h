@@ -128,6 +128,7 @@ int save_current(void);
 int signed_out_with_changes(void);
 int ensure_month_open(void);
 int ensure_history_month_open(void);
+int list_month_archives(int *months, int limit);
 int choose_compare_month(int *ym);
 int choose_month(void);
 
