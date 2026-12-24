@@ -100,7 +100,7 @@ class SalaryCli(unittest.TestCase):
         out=self.run_month(202512,"1","0","3","1","","0")
         self.assertIn("汇总报表",out)
         out=self.run_month(202512,"1","0","2","0","0")
-        self.assertIn("对比历史年月",out)
+        self.assertIn("选择对比月份",out)
 
     def test_direct_open_or_create_at_operation_entry(self):
         out=self.go("2","1","1","2026 12",100001,"张三","研发","工程师",10000,0,0,0,"","y","","0","0")
@@ -123,7 +123,8 @@ class SalaryCli(unittest.TestCase):
         self.assertIn("已新建并打开空档案 sal_202605.dat",out)
         self.assertNotIn("按回车继续",out)
         out=self.go("1","1","2","0","0","0")
-        self.assertIn("对比历史年月",out)
+        self.assertIn("选择对比月份",out)
+        self.assertIn("暂未检测到其他已有档案月份",out)
         self.assertNotIn("按回车继续",out)
 
     def test_pause_prompt_without_zero_return(self):
@@ -177,12 +178,33 @@ class SalaryCli(unittest.TestCase):
         self.assertIn("第 2 / 2 页，共 12 条记录",out)
 
     def test_direct_compare_and_report_without_preopen(self):
-        out=self.go("1","0","2","1","2026 01","2025 12","","0","0")
+        out=self.go("1","0","2","1","2026 01","1","2025 12","","0","0")
         self.assertIn("读取其他年月（若不存在则新建月份）",out)
         self.assertIn("已新建并打开空档案 sal_202601.dat",out)
-        self.assertIn("对比历史年月",out)
+        self.assertIn("请选择要对比的月份",out)
         self.assertIn("本月 202601 对比历史 202512",out)
         self.assertTrue((self.here/"sal_202512.dat").exists())
+
+    def test_compare_picker_excludes_current_month(self):
+        self.create(2025,12,"0")
+        self.add(202512,100001,"早期","研发","员工",6000)
+        self.create(2026,1,"0")
+        self.add(202601,100002,"后期","销售","员工",8000)
+        out=self.go_raw("1","2","2","1","0","0","0")
+        self.assertIn("选择对比月份",out)
+        picker=out[out.index("选择对比月份"):]
+        self.assertIn("2025 年 12 月",picker)
+        self.assertNotIn("2026 年 01 月",picker)
+        self.assertIn("本月 202601 对比历史 202512",out)
+
+    def test_compare_rejects_current_month_typed(self):
+        self.create(2025,12,"0")
+        self.add(202512,100001,"早期","研发","员工",6000)
+        self.create(2026,1,"0")
+        self.add(202601,100002,"后期","销售","员工",8000)
+        out=self.go_raw("1","2","2","2","2026 01","2025 12","0","0","0")
+        self.assertIn("不能选择当前月份",out)
+        self.assertIn("本月 202601 对比历史 202512",out)
 
     def test_direct_report_without_preopen(self):
         out=self.go("1","0","3","1","1","2026 03","","0","0","0")

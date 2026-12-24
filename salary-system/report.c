@@ -32,8 +32,11 @@ Input month_compare(void)
     const char **cells;
     clrscr();
     if (cur_month <= 0 && !ensure_month_open()) return (Input){0, 1, 0};
-    if (!ask_period("对比历史年月（YYYY MM，不存在则新建，0 取消）：", &other)) return (Input){1, 0, 0};
-    if (other == 0) return (Input){0, 1, 0};
+    {
+        int picked = choose_compare_month(&other);
+        if (picked == -2) return (Input){1, 0, 0};
+        if (picked != 0) return (Input){0, 1, 0};
+    }
     if (other == cur_month || !month_filename(other, file, sizeof file)) {
         printf("请选择另一个有效月份。\n"); menu_pause(); return (Input){0, 0, 0};
     }
