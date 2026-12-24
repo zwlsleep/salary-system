@@ -25,7 +25,7 @@ jobs:
       - name: Compile salary-web.exe
         shell: msys2 {0}
         run: |
-          cd salary-system/salary-system
+          cd "$GITHUB_WORKSPACE/salary-system/salary-system"
           gcc -std=c11 -D_POSIX_C_SOURCE=200809L -DSALARY_SEPARATE -Wall -Wextra -Wpedantic -O2 -o salary-web.exe web_main.c calc.c storage.c employee.c month.c report.c ui.c menu.c -lws2_32 -lm
 
       - name: Upload salary-web.exe
