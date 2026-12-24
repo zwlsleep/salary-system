@@ -1,19 +1,12 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set SRCS=
-for %%f in (*.c) do (
-    if not defined SRCS (
-        set "SRCS=%%f"
-    ) else (
-        call set "SRCS=%%SRCS%% %%f"
-    )
-)
+set "SRCS=main.c calc.c storage.c employee.c month.c report.c ui.c menu.c"
 gcc -std=c11 -D_POSIX_C_SOURCE=200809L -DSALARY_SEPARATE -Wall -Wextra -Wpedantic -O2 -o salary.exe %SRCS% -lm
 if errorlevel 1 (
-    echo 编译失败，请检查 GCC/MinGW 是否已安装并加入 PATH。
+    echo Build failed. Please check that GCC/MinGW is installed and in PATH.
     pause
     exit /b 1
 )
-echo 编译完成：%CD%\salary.exe
+echo Build succeeded: %CD%\salary.exe
 pause
