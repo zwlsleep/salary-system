@@ -342,6 +342,12 @@ static int collect_months(int *months, int limit)
     return n;
 }
 
+int list_month_archives(int *months, int limit)
+{
+    if (months == NULL || limit <= 0) return 0;
+    return collect_months(months, limit);
+}
+
 /* 0 已选择, -1 取消, -2 EOF */
 static int pick_history_month(int allow_create, int exclude_current,
                               const char *title, const char *prompt,
