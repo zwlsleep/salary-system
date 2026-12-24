@@ -26,6 +26,7 @@
 static WORD ui_menu_saved_attr;
 static int ui_menu_style_active = 0;
 static COORD ui_menu_origin;
+static int ui_menu_origin_ok = 0;
 #else
 static struct termios ui_menu_saved_termios;
 static int ui_menu_raw_active = 0;
@@ -86,6 +87,17 @@ static int ui_stdin_is_tty(void)
     return _isatty(_fileno(stdin)) != 0;
 #else
     return isatty(STDIN_FILENO) != 0;
+#endif
+}
+
+static int ui_stdout_is_tty(void)
+{
+#ifdef _WIN32
+    DWORD mode;
+    if (_isatty(_fileno(stdout)) == 0) return 0;
+    return GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode) != 0;
+#else
+    return isatty(STDOUT_FILENO) != 0;
 #endif
 }
 
@@ -166,6 +178,7 @@ static void ui_menu_style_on(void)
 #ifdef _WIN32
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
     CONSOLE_SCREEN_BUFFER_INFO info;
+    fflush(stdout);
     if (GetConsoleScreenBufferInfo(h, &info)) {
         ui_menu_saved_attr = info.wAttributes;
         SetConsoleTextAttribute(h, (WORD)(BACKGROUND_BLUE | FOREGROUND_RED
@@ -182,6 +195,7 @@ static void ui_menu_style_off(void)
 {
 #ifdef _WIN32
     if (ui_menu_style_active) {
+        fflush(stdout);
         SetConsoleTextAttribute(GetStdHandle(STD_OUTPUT_HANDLE), ui_menu_saved_attr);
         ui_menu_style_active = 0;
     }
@@ -207,9 +221,14 @@ static void ui_menu_remember_origin(void)
 {
 #ifdef _WIN32
     CONSOLE_SCREEN_BUFFER_INFO info;
-    if (GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info))
+    fflush(stdout);
+    ui_menu_origin_ok = 0;
+    if (GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info)) {
         ui_menu_origin = info.dwCursorPosition;
+        ui_menu_origin_ok = 1;
+    }
 #else
+    fflush(stdout);
     fputs("\0337", stdout);
 #endif
 }
@@ -232,10 +251,14 @@ static void ui_menu_goto_row(int row)
 {
 #ifdef _WIN32
     COORD pos;
+    if (!ui_menu_origin_ok) return;
+    fflush(stdout);
     pos.X = ui_menu_origin.X;
     pos.Y = (SHORT)(ui_menu_origin.Y + row);
-    SetConsoleCursorPosition(GetStdHandle(STD_OUTPUT_HANDLE), pos);
+    if (!SetConsoleCursorPosition(GetStdHandle(STD_OUTPUT_HANDLE), pos))
+        ui_menu_origin_ok = 0;
 #else
+    fflush(stdout);
     fputs("\0338", stdout);
     if (row > 0) printf("\033[%dB", row);
     fputc('\r', stdout);
@@ -300,7 +323,7 @@ int ui_menu_select(const char *title, int width, const char *rows[],
     }
     if (low > high) return -1;
     selected = 0;
-    if (!ui_stdin_is_tty() || !ui_raw_enter()) {
+    if (!ui_stdin_is_tty() || !ui_stdout_is_tty() || !ui_raw_enter()) {
         ui_box_header(stdout, title, width);
         for (i = 0; i < row_count; ++i) ui_box_row(stdout, rows[i], width);
         ui_box_end(stdout, width);
@@ -314,6 +337,16 @@ int ui_menu_select(const char *title, int width, const char *rows[],
         int done = 0;
         digits[0] = '\0';
         ui_menu_remember_origin();
+#ifdef _WIN32
+        if (!ui_menu_origin_ok) {
+            ui_raw_leave();
+            ui_box_header(stdout, title, width);
+            for (i = 0; i < row_count; ++i) ui_box_row(stdout, rows[i], width);
+            ui_box_end(stdout, width);
+            fflush(stdout);
+            return ask_choice(prompt, low, high);
+        }
+#endif
         ui_menu_cursor_visible(0);
         ui_menu_draw(title, width, rows, row_count, selected, prompt);
         while (!done) {

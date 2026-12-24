@@ -566,7 +566,11 @@ void clrscr(void)
 #endif
     ) {
 #ifdef _WIN32
-        if (system("cls") != 0) printf("\033[H\033[2J");
+        fflush(stdout);
+        if (system("cls") != 0) {
+            printf("\033[H\033[2J");
+            fflush(stdout);
+        }
 #else
         printf("\033[H\033[2J");
         fflush(stdout);
