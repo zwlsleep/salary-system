@@ -35,6 +35,7 @@ int main(void)
 {
     Input state;
     configure_console();
+    init_data_dir();
     for (;;) {
         state = menu();
         if (state.end_of_input) {

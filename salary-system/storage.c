@@ -318,16 +318,19 @@ int write_escaped_field(FILE *out, const char *key, const char *value)
 static int read_text_field(FILE *in, const char *key, char *out, size_t size)
 {
     char line[512];
-    size_t klen = strlen(key);
+    const char *value;
+    (void)key;
     if (fgets(line, sizeof line, in) == NULL) return -1;
     trim_eol(line);
-    if (strncmp(line, key, klen) != 0) return -1;
+    value = strchr(line, '=');
+    if (value == NULL || value == line) return -1;
+    ++value;
     if (!text_decode_escapes) {
-        if (strlen(line + klen) >= size) return -1;
-        memcpy(out, line + klen, strlen(line + klen) + 1);
+        if (strlen(value) >= size) return -1;
+        memcpy(out, value, strlen(value) + 1);
         return 0;
     }
-    if (decode_text_field(line + klen, out, size) != 0) return -1;
+    if (decode_text_field(value, out, size) != 0) return -1;
     if (!text_is_safe(out, 0)) return -1;
     return 0;
 }

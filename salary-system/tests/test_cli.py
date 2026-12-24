@@ -1,6 +1,7 @@
 """按完整行向正式入口输入；每次运行使用独立档案目录。"""
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +14,8 @@ class SalaryCli(unittest.TestCase):
     def setUp(self):
         self.hold = tempfile.TemporaryDirectory(prefix="salary-cli-", dir="/tmp")
         self.here = Path(self.hold.name)
+        self.binary = self.here / "salary_cli_test"
+        shutil.copy2(EXECUTABLE, self.binary)
         self.addCleanup(self.hold.cleanup)
 
     def has_archive(self):
@@ -23,7 +26,7 @@ class SalaryCli(unittest.TestCase):
 
     def go_raw(self,*lines):
         s="".join(str(x)+"\n" for x in lines).encode()
-        proc=subprocess.run([EXECUTABLE],cwd=self.hold.name,input=s,
+        proc=subprocess.run([str(self.binary)],cwd=self.hold.name,input=s,
                             capture_output=True,timeout=2)
         self.assertEqual(proc.returncode,0,proc.stdout.decode(errors="replace"))
         self.assertEqual(proc.stderr,b"")
@@ -258,6 +261,35 @@ class SalaryCli(unittest.TestCase):
         out=self.go_raw("3","","0")
         self.assertIn("暂无历史月份档案",out)
         self.assertFalse(list(self.here.glob("sal_*.dat")))
+
+    def test_archives_found_in_executable_folder_when_cwd_empty(self):
+        self.create(2026,12,"0")
+        self.add(202612,100001,"张三","研发","工程师",10000)
+        with tempfile.TemporaryDirectory(prefix="salary-empty-cwd-", dir="/tmp") as other:
+            s="1\n1\n0\n0\n".encode()
+            proc=subprocess.run([str(self.binary)],cwd=other,input=s,
+                                capture_output=True,timeout=2)
+            self.assertEqual(proc.returncode,0,proc.stdout.decode(errors="replace"))
+            out=proc.stdout.decode()
+            self.assertIn("2026 年 12 月",out)
+            self.assertIn("已打开 2026 年 12 月，有效记录 1",out)
+            self.assertEqual(list(Path(other).glob("sal_*.dat")),[])
+
+    def test_archive_keys_are_encoding_independent(self):
+        self.create(2026,12,"0")
+        self.add(202612,100001,"张三","研发","工程师",10000)
+        archive=self.here/"sal_202612.dat"
+        lines=archive.read_text(encoding="utf-8").splitlines()
+        rewritten=[]
+        for line in lines:
+            if "=" in line:
+                key=line.split("=",1)[0]
+                if key not in ("total",):
+                    line="KEY="+line.split("=",1)[1]
+            rewritten.append(line)
+        archive.write_text("\n".join(rewritten)+"\n",encoding="utf-8")
+        out=self.go("1","1","0","0")
+        self.assertIn("已打开 2026 年 12 月，有效记录 1",out)
 
 
 if __name__=="__main__":

@@ -2,6 +2,7 @@
 #include "ui.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,21 +11,38 @@
 #include <windows.h>
 #else
 #include <dirent.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+#endif
+
+#ifndef PATH_MAX
+#define PATH_MAX 4096
 #endif
 
 /* ==================== 月度档案、历史月份读取与月份数据汇总 ==================== */
 
-#ifdef _WIN32
-#else
-#endif
+static char data_dir[FILENAME_MAX] = "";
+
+static int archive_path(const char *name, char *out, size_t size)
+{
+    if (data_dir[0] == '\0') {
+        if (strlen(name) >= size) return 0;
+        memcpy(out, name, strlen(name) + 1);
+        return 1;
+    }
+    return snprintf(out, size, "%s%s", data_dir, name) < (int)size;
+}
 
 int month_filename(int month, char *out, size_t size)
 {
     int y = month / 100;
     int m = month % 100;
+    char name[32];
     if (month <= 0 || y < 1900 || y > 9999 || m < 1 || m > 12
-        || snprintf(out, size, "sal_%04d%02d.dat", y, m) >= (int)size) return 0;
-    return 1;
+        || snprintf(name, sizeof name, "sal_%04d%02d.dat", y, m) >= (int)sizeof name) return 0;
+    return archive_path(name, out, size);
 }
 
 int month_exists(int month)
@@ -154,8 +172,130 @@ static int parse_archive_name(const char *name)
         if (name[i] < '0' || name[i] > '9') return 0;
         ym = ym * 10 + (name[i] - '0');
     }
-    if (!month_filename(ym, expected, sizeof expected)) return 0;
+    if (ym <= 0 || ym / 100 < 1900 || ym / 100 > 9999
+        || ym % 100 < 1 || ym % 100 > 12) return 0;
+    snprintf(expected, sizeof expected, "sal_%04d%02d.dat", ym / 100, ym % 100);
     return strcmp(expected, name) == 0 ? ym : 0;
+}
+
+static int dir_has_archive(const char *dir)
+{
+#ifdef _WIN32
+    char pattern[FILENAME_MAX + 16];
+    WIN32_FIND_DATAA data;
+    HANDLE handle;
+    if (snprintf(pattern, sizeof pattern, "%ssal_*.dat", dir) >= (int)sizeof pattern) return 0;
+    handle = FindFirstFileA(pattern, &data);
+    if (handle == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if (parse_archive_name(data.cFileName) > 0) {
+            FindClose(handle);
+            return 1;
+        }
+    } while (FindNextFileA(handle, &data));
+    FindClose(handle);
+    return 0;
+#else
+    DIR *dirp = opendir(dir[0] == '\0' ? "." : dir);
+    struct dirent *entry;
+    int found = 0;
+    if (dirp == NULL) return 0;
+    while ((entry = readdir(dirp)) != NULL) {
+        if (parse_archive_name(entry->d_name) > 0) {
+            found = 1;
+            break;
+        }
+    }
+    closedir(dirp);
+    return found;
+#endif
+}
+
+static int get_exe_dir(char *out, size_t size)
+{
+#ifdef _WIN32
+    char buf[FILENAME_MAX];
+    DWORD n = GetModuleFileNameA(NULL, buf, (DWORD)sizeof buf);
+    size_t i;
+    if (n == 0 || n >= sizeof buf) return 0;
+    i = n;
+    while (i > 0 && buf[i - 1] != '\\' && buf[i - 1] != '/') --i;
+    if (i == 0 || i >= size) return 0;
+    memcpy(out, buf, i);
+    out[i] = '\0';
+    return 1;
+#else
+    char buf[PATH_MAX];
+    char resolved[PATH_MAX];
+    size_t i;
+#ifdef __APPLE__
+    uint32_t cap = (uint32_t)sizeof buf;
+    if (_NSGetExecutablePath(buf, &cap) != 0) return 0;
+    if (realpath(buf, resolved) == NULL) return 0;
+#elif defined(__linux__)
+    {
+        ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
+        if (n <= 0 || (size_t)n >= sizeof buf) return 0;
+        buf[n] = '\0';
+        if (realpath(buf, resolved) == NULL) return 0;
+    }
+#else
+    (void)buf;
+    (void)resolved;
+    return 0;
+#endif
+    i = strlen(resolved);
+    while (i > 0 && resolved[i - 1] != '/') --i;
+    if (i == 0 || i >= size) return 0;
+    memcpy(out, resolved, i);
+    out[i] = '\0';
+    return 1;
+#endif
+}
+
+static int get_current_dir(char *out, size_t size)
+{
+#ifdef _WIN32
+    DWORD n = GetCurrentDirectoryA((DWORD)size, out);
+    return n > 0 && n < (DWORD)size;
+#else
+    return getcwd(out, size) != NULL;
+#endif
+}
+
+static int same_directory(const char *a, const char *b)
+{
+    size_t na = strlen(a), nb = strlen(b);
+#ifdef _WIN32
+    size_t k;
+#endif
+    while (na > 1 && (a[na - 1] == '/' || a[na - 1] == '\\')) --na;
+    while (nb > 1 && (b[nb - 1] == '/' || b[nb - 1] == '\\')) --nb;
+    if (na != nb) return 0;
+#ifdef _WIN32
+    for (k = 0; k < na; ++k) {
+        char ca = a[k], cb = b[k];
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca != cb) return 0;
+    }
+    return 1;
+#else
+    return memcmp(a, b, na) == 0;
+#endif
+}
+
+void init_data_dir(void)
+{
+    char exe_dir[FILENAME_MAX];
+    char cwd[FILENAME_MAX];
+    data_dir[0] = '\0';
+    if (dir_has_archive("")) return;
+    if (!get_exe_dir(exe_dir, sizeof exe_dir)) return;
+    if (get_current_dir(cwd, sizeof cwd) && same_directory(exe_dir, cwd)) return;
+    if (!dir_has_archive(exe_dir)) return;
+    if (snprintf(data_dir, sizeof data_dir, "%s", exe_dir) >= (int)sizeof data_dir)
+        data_dir[0] = '\0';
 }
 
 static void add_month(int *months, int *count, int limit, int ym)
@@ -166,38 +306,25 @@ static void add_month(int *months, int *count, int limit, int ym)
     months[(*count)++] = ym;
 }
 
-#ifdef _WIN32
-static void add_month_wide(int *months, int *count, int limit, const wchar_t *name)
-{
-    char ascii[32];
-    size_t k = 0;
-    while (name[k] != L'\0') {
-        if (k + 1 >= sizeof ascii || name[k] > 127) return;
-        ascii[k] = (char)name[k];
-        ++k;
-    }
-    ascii[k] = '\0';
-    add_month(months, count, limit, parse_archive_name(ascii));
-}
-#endif
-
 static int collect_months(int *months, int limit)
 {
     int n = 0;
     int i, j;
 #ifdef _WIN32
-    WIN32_FIND_DATAW data;
+    WIN32_FIND_DATAA data;
     HANDLE handle;
-    handle = FindFirstFileW(L"sal_*.dat", &data);
+    char pattern[FILENAME_MAX + 16];
+    if (snprintf(pattern, sizeof pattern, "%ssal_*.dat", data_dir) >= (int)sizeof pattern) return 0;
+    handle = FindFirstFileA(pattern, &data);
     if (handle == INVALID_HANDLE_VALUE) return 0;
     do {
-        add_month_wide(months, &n, limit, data.cFileName);
-    } while (FindNextFileW(handle, &data));
+        add_month(months, &n, limit, parse_archive_name(data.cFileName));
+    } while (FindNextFileA(handle, &data));
     FindClose(handle);
 #else
     DIR *dir;
     struct dirent *entry;
-    dir = opendir(".");
+    dir = opendir(data_dir[0] == '\0' ? "." : data_dir);
     if (dir == NULL) return 0;
     while ((entry = readdir(dir)) != NULL)
         add_month(months, &n, limit, parse_archive_name(entry->d_name));

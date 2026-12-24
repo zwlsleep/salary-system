@@ -122,6 +122,7 @@ int read_node(FILE *in, Node **out);
 /* 月度档案与历史月份 */
 int month_filename(int month, char *out, size_t size);
 int month_exists(int month);
+void init_data_dir(void);
 int open_period(int month);
 int save_current(void);
 int signed_out_with_changes(void);
